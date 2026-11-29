@@ -1,0 +1,6 @@
+# docx-polisher bundle layer
+# Mounts the Word (.docx) format compliance & AI polishing plugin (depends on dsh-better-sidebar on client).
+- insert:
+    - id: docx-polisher
+      name: 'docx-polisher'
+      disabled: !!js "[...ctx.loader.entries()].some((e) => e.options.name === 'docx-polisher' && e.options.id !== 'docx-polisher' && !e.disabled)"

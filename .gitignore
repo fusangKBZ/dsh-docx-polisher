@@ -1,0 +1,16 @@
+# Dependencies
+node_modules/
+
+# Build source maps & TypeScript cache (keep lib/ for direct git install)
+lib/*.map
+*.tsbuildinfo
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+
+# Environment & backup files
+.env
+.env.*
+*.bak*
