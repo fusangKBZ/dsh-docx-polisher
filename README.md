@@ -1,18 +1,32 @@
 # docx-polisher
 
-面向 **DeepSeek Harness Desktop**（依赖 `dsh-better-sidebar`）的 Word（`.docx`）高保真审阅预览、多模板格式规范与 AI 润色 / 核实 / 校稿插件。
+一套核心引擎、双端共用的 Word（`.docx`）高保真公文/专业文档审校、多模板规范排版与并发 AI 润色 Monorepo，同时提供 **DeepSeek Harness Desktop 插件** 与 **WPS Office JS 加载项（Windows + 政企/信创 Linux）**。
 
-## 核心功能
+## Monorepo 结构
 
-1. **全视图 100% Word 原版渲染（`docx-preview` + `renderChanges`）**
-   - 原生接管 `*.docx` 资源打开，点击任意 Word 文档直达审阅预览窗口。
-   - **Word 原版预览**：保留真实字体、字号、行距、页边距、页眉页脚、表格与图片，叠加真实 Word 修订标记（红删/蓝增）与可折叠右侧审阅窗格。
-   - **左右原文对照**：左栏原版未修订 Word、右栏含修订标记与待采纳拟修订的原版 Word，双栏同步滚动。
-   - **规范标注**：左侧原版 Word + 右侧规范体检诊断栏，点击违规项自动平滑滚动并高亮定位对应段落。
-2. **光标划选 AI 润色 / 核实 / 校稿浮窗**
-   - 划选任意字句弹出可拖动标题栏、内部独立滚动、底部操作按钮永远置底固定的审校浮窗。
-   - 支持 **加入拟修订对比**、**立即写入修订+批注**、**仅加批注**、**直接替换** 与 **复制**。
-3. **多模板可视化格式规范设置**
-   - 内置 **党政公文（GB/T 9704）**、**学术论文 / 学位论文**、**企业报告 / 标书** 3 套预设模板，支持新建自定义模板与从参考 `.docx` 自动提取规范（持久化至 `~/.dsh/docx-polisher-templates.json`）。
-4. **长文档全篇并发 AI 优化 & DSH Agent 工具**
-   - 按字数与段落数智能分批、3 路并发覆盖全文所有段落；向 DSH Agent 注册 `docx_inspect`、`docx_format`、`docx_optimize` 三个工具。
+- [`packages/core`](./packages/core) (`@docx-polisher/core`)：宿主机无关核心引擎（同构 OOXML 读写与修订引擎、多模板定义与参考 `.docx` 提取、纯内存快照体检与打分、3 路并发 AI 审校引擎与 OpenAI 兼容传输层、存储无关模板注册表）。
+- [`packages/dsh`](./packages/dsh) (`docx-polisher`)：DeepSeek Harness Desktop 插件（依赖 `dsh-better-sidebar`），提供 Word 原版预览 + 独立滚动 Scroll-Spy 审阅窗格、左右原文对照、划词 AI 浮窗及 `docx_inspect` / `docx_format` / `docx_optimize` Agent 工具。
+- [`packages/wps`](./packages/wps) (`@docx-polisher/wps-addin`)：WPS Office 文字加载项（顶部「公文润色」Ribbon + 右侧 TaskPane 任务窗格），直接调用 WPS 原生修订（`TrackRevisions`）、批注（`Comments`）、段落跳转与原生样式排版，支持离线单机与内网 HTTP 分发。
+
+## 常用开发与打包命令
+
+```bash
+# 安装全部工作区依赖
+pnpm install
+
+# 全仓类型检查、构建与单元测试
+pnpm run typecheck
+pnpm run build
+pnpm run test
+
+# 一键导出 DSH 插件包 (.tgz) 与 WPS 离线/内网分发包 (.zip) 至 release/
+pnpm run pack:all
+
+# 浏览器预览 WPS 任务窗格（内置示例公文 Mock 模式）
+pnpm run dev:wps
+```
+
+## 安装说明
+
+- **DSH Desktop**：在应用内 **插件 → 添加插件** 安装 `release/docx-polisher-*.tgz`（需先启用 `dsh-better-sidebar >= 0.25.0`），或运行 `packages/dsh/scripts/install-desktop.ps1`。
+- **WPS Office**：解压 `release/docx-polisher-wps-*.zip`，按 [`packages/wps/README.md`](./packages/wps/README.md) 执行 Windows PowerShell / Linux Bash 一键安装脚本，或按 `publish-intranet.xml` 部署到内网静态服务。

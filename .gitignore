@@ -1,8 +1,12 @@
 # Dependencies
 node_modules/
 
-# Build source maps & TypeScript cache (keep lib/ for direct git install)
-lib/*.map
+# Build source maps, temp & release artifacts (keep packages/dsh/lib/ for direct git install)
+**/lib/*.map
+packages/wps/dist/
+release/
+*.tgz
+*.zip
 *.tsbuildinfo
 
 # Logs & OS files

@@ -1,0 +1,22 @@
+<customUI xmlns="http://schemas.microsoft.com/office/2006/01/customui" onLoad="OnAddinLoad">
+  <ribbon startFromScratch="false">
+    <tabs>
+      <tab id="docxPolisherTab" label="公文润色">
+        <group id="grpPane" label="审校窗格">
+          <button id="btnOpenPane" label="打开审校窗格" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
+        </group>
+        <group id="grpAi" label="AI 润色与审阅">
+          <button id="btnPolish" label="划选润色" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
+          <button id="btnProofread" label="划选校稿" size="normal" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
+          <button id="btnVerify" label="划选核实" size="normal" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
+          <button id="btnFullReview" label="全篇AI审阅" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
+        </group>
+        <group id="grpFormat" label="多模板规范排版">
+          <button id="btnInspect" label="规范体检" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
+          <button id="btnQuickFix" label="一键排版" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
+          <button id="btnSettings" label="模型与设置" size="normal" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
+        </group>
+      </tab>
+    </tabs>
+  </ribbon>
+</customUI>

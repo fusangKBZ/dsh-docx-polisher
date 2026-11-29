@@ -1,0 +1,32 @@
+{
+  "name": "@docx-polisher/wps-addin",
+  "version": "0.4.0",
+  "private": true,
+  "type": "module",
+  "description": "WPS Office JS Add-in (Windows + Linux/信创) powered by @docx-polisher/core: selection AI polish/verify/proofread, concurrent full-document review with native TrackRevisions/Comments, and multi-template format inspection & fixing.",
+  "dependencies": {
+    "@xmldom/xmldom": "^0.9.8",
+    "diff": "^7.0.0",
+    "jszip": "^3.10.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@docx-polisher/core": "workspace:*",
+    "@types/diff": "^7.0.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^18.3.0",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.0",
+    "vite": "^6.2.0",
+    "vitest": "^3.0.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "vite build && node scripts/generate-publish.mjs",
+    "test": "vitest run",
+    "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\""
+  }
+}
