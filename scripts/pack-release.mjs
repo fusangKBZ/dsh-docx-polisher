@@ -25,7 +25,7 @@ execSync(`npm pack --pack-destination "${releaseDir}"`, {
 
 // 2. Pack WPS portable static distribution (.zip)
 const wpsPkg = JSON.parse(readFileSync(resolve(wpsDir, 'package.json'), 'utf8'))
-const wpsVersion = wpsPkg.version || '0.4.0'
+const wpsVersion = wpsPkg.version || '0.4.1'
 const wpsZipPath = resolve(releaseDir, `docx-polisher-wps-${wpsVersion}.zip`)
 
 const zip = new JSZip()

@@ -205,33 +205,78 @@ function fixPageSetup(handle: DocxHandle, template: FormatTemplate): number {
   return 1
 }
 
-function ensureFooterPageNumber(handle: DocxHandle, template: FormatTemplate): number {
-  if (template.page.pageNumberStyle === 'none') return 0
-  const existingFooters = Object.keys(handle.zip.files).filter(k => /^word\/footer\d*\.xml$/i.test(k))
-  if (existingFooters.length > 0) return 0
+const SETTINGS_REL_TYPE =
+  'http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings'
+const SETTINGS_CONTENT_TYPE =
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml'
 
-  const isGbt = template.page.pageNumberStyle === 'gbt'
-  const font = isGbt ? '宋体' : template.body.enFont
-  const sizeHp = String(ptToHalfPoints(isGbt ? 14 : 10.5))
-  const footerDoc = parseXml(
+async function setEvenAndOddHeadersSetting(handle: DocxHandle, enabled: boolean): Promise<void> {
+  const existing = handle.zip.file('word/settings.xml')
+  let settingsDoc: XmlDocument
+  if (existing) {
+    settingsDoc = parseXml(await existing.async('string'))
+  } else {
+    if (!enabled) return
+    settingsDoc = parseXml(
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:settings xmlns:w="${W_NS}"/>`,
+    )
+    ensureContentTypeOverride(handle.contentTypesXml, '/word/settings.xml', SETTINGS_CONTENT_TYPE)
+    ensureDocumentRel(handle.documentRelsXml, SETTINGS_REL_TYPE, 'settings.xml')
+  }
+
+  const root = settingsDoc.documentElement
+  if (!root) return
+  const existingNode = firstDirectChild(root, 'evenAndOddHeaders')
+  if (enabled && !existingNode) {
+    const node = createWElement(settingsDoc, 'evenAndOddHeaders')
+    root.appendChild(node)
+  } else if (!enabled && existingNode) {
+    root.removeChild(existingNode)
+  }
+  handle.zip.file('word/settings.xml', serializeXml(settingsDoc))
+}
+
+function buildStandardFooterXml(opts: {
+  isGbt: boolean
+  font: string
+  sizePt: number
+  align: 'left' | 'center' | 'right'
+  indentSide: 'left' | 'right' | 'none'
+}): XmlDocument {
+  const sizeHp = String(ptToHalfPoints(opts.sizePt))
+  const indentTwips = String(ptToTwips(opts.sizePt))
+  const indXml = opts.indentSide === 'right'
+    ? `<w:ind w:rightChars="100" w:right="${indentTwips}"/>`
+    : opts.indentSide === 'left'
+      ? `<w:ind w:leftChars="100" w:left="${indentTwips}"/>`
+      : ''
+  const rPrXml = `<w:rPr><w:rFonts w:ascii="${opts.font}" w:hAnsi="${opts.font}" w:eastAsia="${opts.font}" w:cs="${opts.font}"/><w:sz w:val="${sizeHp}"/><w:szCs w:val="${sizeHp}"/></w:rPr>`
+
+  return parseXml(
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:ftr xmlns:w="${W_NS}">
   <w:p>
-    <w:pPr><w:jc w:val="center"/></w:pPr>
-    ${isGbt ? `<w:r><w:rPr><w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:eastAsia="${font}"/><w:sz w:val="${sizeHp}"/><w:szCs w:val="${sizeHp}"/></w:rPr><w:t xml:space="preserve">— </w:t></w:r>` : ''}
-    <w:r><w:fldChar w:fldCharType="begin"/></w:r>
-    <w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>
-    <w:r><w:fldChar w:fldCharType="separate"/></w:r>
-    <w:r><w:rPr><w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:eastAsia="${font}"/><w:sz w:val="${sizeHp}"/><w:szCs w:val="${sizeHp}"/></w:rPr><w:t>1</w:t></w:r>
-    <w:r><w:fldChar w:fldCharType="end"/></w:r>
-    ${isGbt ? `<w:r><w:rPr><w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:eastAsia="${font}"/><w:sz w:val="${sizeHp}"/><w:szCs w:val="${sizeHp}"/></w:rPr><w:t xml:space="preserve"> —</w:t></w:r>` : ''}
+    <w:pPr>${indXml}<w:jc w:val="${opts.align}"/>${rPrXml}</w:pPr>
+    ${opts.isGbt ? `<w:r>${rPrXml}<w:t xml:space="preserve">— </w:t></w:r>` : ''}
+    <w:r>${rPrXml}<w:fldChar w:fldCharType="begin"/></w:r>
+    <w:r>${rPrXml}<w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>
+    <w:r>${rPrXml}<w:fldChar w:fldCharType="separate"/></w:r>
+    <w:r>${rPrXml}<w:t>1</w:t></w:r>
+    <w:r>${rPrXml}<w:fldChar w:fldCharType="end"/></w:r>
+    ${opts.isGbt ? `<w:r>${rPrXml}<w:t xml:space="preserve"> —</w:t></w:r>` : ''}
   </w:p>
 </w:ftr>`,
   )
+}
 
-  handle.zip.file('word/footer1.xml', serializeXml(footerDoc))
-  ensureContentTypeOverride(handle.contentTypesXml, '/word/footer1.xml', FOOTER_CONTENT_TYPE)
-  const rId = ensureDocumentRel(handle.documentRelsXml, FOOTER_REL_TYPE, 'footer1.xml')
+async function ensureFooterPageNumber(handle: DocxHandle, template: FormatTemplate): Promise<number> {
+  if (template.page.pageNumberStyle === 'none') return 0
+
+  const isGbt = template.page.pageNumberStyle === 'gbt'
+  const isDuplex = template.page.pageNumberDuplex ?? isGbt
+  const font = template.page.pageNumberFont ?? (isGbt ? '宋体' : template.body.enFont)
+  const sizePt = template.page.pageNumberSizePt ?? (isGbt ? 14 : 10.5)
 
   const doc = handle.documentXml
   const body = getBodyElement(doc)
@@ -241,13 +286,51 @@ function ensureFooterPageNumber(handle: DocxHandle, template: FormatTemplate): n
     return el
   })()
 
-  const footerRef = createWElement(doc, 'footerReference')
-  setWAttr(footerRef, 'type', 'default')
-  footerRef.setAttributeNS(R_NS, 'r:id', rId)
-  // Insert footerReference near top of sectPr per SECTPR_ORDER
-  const firstChild = sectPr.firstChild
-  if (firstChild) sectPr.insertBefore(footerRef, firstChild)
-  else sectPr.appendChild(footerRef)
+  // Remove stale footerReference entries so we never produce duplicate or mismatched footers
+  for (const oldRef of directChildren(sectPr, 'footerReference')) {
+    sectPr.removeChild(oldRef)
+  }
+
+  // Clean orphaned footer XML parts before writing fresh canonical footer(s)
+  for (const key of Object.keys(handle.zip.files)) {
+    if (/^word\/footer\d*\.xml$/i.test(key)) {
+      handle.zip.remove(key)
+    }
+  }
+
+  await setEvenAndOddHeadersSetting(handle, isDuplex)
+
+  const insertFooterRef = (type: 'default' | 'even', rId: string): void => {
+    const ref = createWElement(doc, 'footerReference')
+    setWAttr(ref, 'type', type)
+    ref.setAttributeNS(R_NS, 'r:id', rId)
+    const firstChild = sectPr.firstChild
+    if (firstChild) sectPr.insertBefore(ref, firstChild)
+    else sectPr.appendChild(ref)
+  }
+
+  if (isDuplex) {
+    // Odd pages (default): right-aligned with 1-char right indent; Even pages: left-aligned with 1-char left indent
+    const oddDoc = buildStandardFooterXml({ isGbt, font, sizePt, align: 'right', indentSide: 'right' })
+    const evenDoc = buildStandardFooterXml({ isGbt, font, sizePt, align: 'left', indentSide: 'left' })
+
+    handle.zip.file('word/footer1.xml', serializeXml(oddDoc))
+    ensureContentTypeOverride(handle.contentTypesXml, '/word/footer1.xml', FOOTER_CONTENT_TYPE)
+    const oddRelId = ensureDocumentRel(handle.documentRelsXml, FOOTER_REL_TYPE, 'footer1.xml')
+
+    handle.zip.file('word/footer2.xml', serializeXml(evenDoc))
+    ensureContentTypeOverride(handle.contentTypesXml, '/word/footer2.xml', FOOTER_CONTENT_TYPE)
+    const evenRelId = ensureDocumentRel(handle.documentRelsXml, FOOTER_REL_TYPE, 'footer2.xml')
+
+    insertFooterRef('even', evenRelId)
+    insertFooterRef('default', oddRelId)
+  } else {
+    const centerDoc = buildStandardFooterXml({ isGbt, font, sizePt, align: 'center', indentSide: 'none' })
+    handle.zip.file('word/footer1.xml', serializeXml(centerDoc))
+    ensureContentTypeOverride(handle.contentTypesXml, '/word/footer1.xml', FOOTER_CONTENT_TYPE)
+    const relId = ensureDocumentRel(handle.documentRelsXml, FOOTER_REL_TYPE, 'footer1.xml')
+    insertFooterRef('default', relId)
+  }
 
   return 1
 }
@@ -319,7 +402,7 @@ export async function applyDocxFixesAndEdits(
       formatFixesApplied += fixPageSetup(handle, template)
     }
     if (allowCat('page-number') && template.rules.autoInsertPageNumbers) {
-      formatFixesApplied += ensureFooterPageNumber(handle, template)
+      formatFixesApplied += await ensureFooterPageNumber(handle, template)
     }
 
     const toRemoveBlanks: XmlElement[] = []

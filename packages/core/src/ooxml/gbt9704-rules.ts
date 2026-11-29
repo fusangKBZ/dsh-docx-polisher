@@ -62,14 +62,43 @@ async function readPageSetup(handle: DocxHandle): Promise<PageSetupInfo> {
   }
 
   let hasFooterPageNumber = false
+  let pageNumberDuplex: boolean | undefined
+  let pageNumberFont: string | undefined
+  let pageNumberSizePt: number | undefined
+  let pageNumberCount = 0
+  let pageNumberDuplicate = false
+
+  const settingsFile = handle.zip.file('word/settings.xml')
+  if (settingsFile) {
+    const settingsXml = await settingsFile.async('string')
+    pageNumberDuplex = /<w:evenAndOddHeaders(?:\s[^>]*)?(?:\/>|>)/i.test(settingsXml)
+  } else {
+    pageNumberDuplex = false
+  }
+
   const footerFiles = Object.keys(handle.zip.files).filter(k => /^word\/footer\d*\.xml$/i.test(k))
   for (const fname of footerFiles) {
     const file = handle.zip.file(fname)
     if (!file) continue
     const xml = await file.async('string')
-    if (/\bPAGE\b|<w:pgNum\b/i.test(xml)) {
+    const pageMatches = xml.match(/\bPAGE\b|<w:pgNum\b/gi)
+    if (pageMatches && pageMatches.length > 0) {
       hasFooterPageNumber = true
-      break
+      pageNumberCount = Math.max(pageNumberCount, pageMatches.length)
+      if (pageMatches.length > 1) pageNumberDuplicate = true
+      if (!pageNumberFont) {
+        const fontMatch = /w:eastAsia="([^"]+)"|w:ascii="([^"]+)"/i.exec(xml)
+        pageNumberFont = fontMatch?.[1] || fontMatch?.[2]
+      }
+      if (pageNumberSizePt === undefined) {
+        const szMatch = /<w:sz\s+[^>]*w:val="(\d+)"/i.exec(xml)
+        if (szMatch) {
+          const hp = Number(szMatch[1])
+          if (Number.isFinite(hp) && hp > 0) {
+            pageNumberSizePt = Math.round((hp / 2) * 10) / 10
+          }
+        }
+      }
     }
   }
 
@@ -81,6 +110,11 @@ async function readPageSetup(handle: DocxHandle): Promise<PageSetupInfo> {
     marginLeftMm,
     marginRightMm,
     hasFooterPageNumber,
+    pageNumberDuplex,
+    pageNumberFont,
+    pageNumberSizePt,
+    pageNumberDuplicate,
+    pageNumberCount,
   }
 }
 

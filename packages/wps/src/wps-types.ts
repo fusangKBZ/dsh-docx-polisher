@@ -5,12 +5,12 @@ import type {
   OptimizeMode,
 } from '@docx-polisher/core'
 
-export type TaskPaneTabId = 'selection' | 'review' | 'format' | 'settings'
+export type TaskPaneTabId = 'typo' | 'title-polish' | 'selection' | 'review' | 'format' | 'settings'
 
 export interface RibbonCommandPayload {
   id: number
   tab: TaskPaneTabId
-  action?: 'open' | 'selection-ai' | 'full-review' | 'inspect' | 'quick-fix'
+  action?: 'open' | 'selection-ai' | 'full-review' | 'typo-check' | 'title-polish' | 'inspect' | 'quick-fix'
   mode?: OptimizeMode
 }
 
@@ -24,6 +24,8 @@ export interface WpsDocumentInfo {
 export interface WpsSelectionContext {
   text: string
   paragraphIndex?: number
+  /** All paragraphs spanned by a multi-paragraph selection (0-based indices) */
+  selectedParagraphs?: Array<{ index: number; text: string }>
   contextBefore?: string
   contextAfter?: string
 }

@@ -5,6 +5,7 @@ import {
   type DiagnosticCategory,
   type FormatTemplate,
   type InspectResult,
+  type PageNumberStyle,
 } from '@docx-polisher/core'
 import type { WpsAddinSettings } from '../settings-store.ts'
 import type { WpsDocumentBridge } from '../wps-types.ts'
@@ -156,6 +157,14 @@ export function FormatTab(props: {
           ))}
         </select>
         <div className="wps-muted">{props.activeTemplate.description}</div>
+        <div className="wps-spec-strip">
+          <span>
+            页码：
+            {props.activeTemplate.page.pageNumberStyle === 'none'
+              ? '不添加'
+              : `${props.activeTemplate.page.pageNumberFont ?? (props.activeTemplate.page.pageNumberStyle === 'gbt' ? '宋体' : props.activeTemplate.body.enFont)} ${props.activeTemplate.page.pageNumberSizePt ?? (props.activeTemplate.page.pageNumberStyle === 'gbt' ? 14 : 10.5)}pt · ${(props.activeTemplate.page.pageNumberDuplex ?? props.activeTemplate.page.pageNumberStyle === 'gbt') ? '双面奇右偶左' : '单面居中'}`}
+          </span>
+        </div>
 
         {editingTemplate && (
           <div style={{ borderTop: '1px solid var(--border)', paddingTop: '8px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -232,6 +241,59 @@ export function FormatTab(props: {
                 </div>
               </div>
             </div>
+            <div className="wps-grid-2">
+              <div className="wps-field">
+                <label>页码版式</label>
+                <select
+                  className="wps-select"
+                  value={draft.page.pageNumberStyle}
+                  onChange={e => {
+                    const nextStyle = e.target.value as PageNumberStyle
+                    setDraft({
+                      ...draft,
+                      page: {
+                        ...draft.page,
+                        pageNumberStyle: nextStyle,
+                        pageNumberDuplex: nextStyle === 'gbt' ? true : false,
+                        pageNumberFont: draft.page.pageNumberFont ?? '宋体',
+                        pageNumberSizePt: nextStyle === 'gbt' ? 14 : (draft.page.pageNumberSizePt ?? 10.5),
+                      },
+                    })
+                  }}
+                >
+                  <option value="gbt">公文一字线 (— 1 —)</option>
+                  <option value="center">纯数字页码</option>
+                  <option value="none">不添加/不检查</option>
+                </select>
+              </div>
+              <div className="wps-field">
+                <label>页码字体 / 字号 (14=四号)</label>
+                <div className="wps-row">
+                  <input
+                    className="wps-input"
+                    value={draft.page.pageNumberFont ?? '宋体'}
+                    onChange={e => setDraft({ ...draft, page: { ...draft.page, pageNumberFont: e.target.value } })}
+                  />
+                  <input
+                    className="wps-input"
+                    type="number"
+                    step="0.5"
+                    value={draft.page.pageNumberSizePt ?? (draft.page.pageNumberStyle === 'gbt' ? 14 : 10.5)}
+                    onChange={e => setDraft({ ...draft, page: { ...draft.page, pageNumberSizePt: Number(e.target.value) } })}
+                  />
+                </div>
+              </div>
+            </div>
+            {draft.page.pageNumberStyle !== 'none' && (
+              <label className="wps-check-row">
+                <input
+                  type="checkbox"
+                  checked={draft.page.pageNumberDuplex ?? draft.page.pageNumberStyle === 'gbt'}
+                  onChange={e => setDraft({ ...draft, page: { ...draft.page, pageNumberDuplex: e.target.checked } })}
+                />
+                <span>双面打印版式（开启奇偶页不同：奇数页居右空一字，偶数页居左空一字）</span>
+              </label>
+            )}
             <div className="wps-row">
               <button
                 type="button"

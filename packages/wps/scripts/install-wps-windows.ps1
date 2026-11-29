@@ -1,7 +1,7 @@
 ﻿param(
   [string]$SourceDir = '',
   [string]$AddinName = 'docx-polisher',
-  [string]$Version = '0.4.0',
+  [string]$Version = '0.4.1',
   [switch]$EnableOemLocalServer
 )
 
@@ -40,12 +40,14 @@ $fileUrl = 'file:///' + ($TargetDir -replace '\\', '/') + '/'
 if (Test-Path $PublishPath) {
   Copy-Item -Path $PublishPath -Destination "$PublishPath.bak-$(Get-Date -Format 'yyyyMMdd-HHmmss')" -Force
   [xml]$xml = Get-Content -Path $PublishPath -Raw -Encoding UTF8
-  if (-not $xml.jsplugins) {
+  $root = $xml.SelectSingleNode('/jsplugins')
+  if (-not $root) {
     [xml]$xml = '<?xml version="1.0" encoding="UTF-8"?><jsplugins></jsplugins>'
+    $root = $xml.SelectSingleNode('/jsplugins')
   }
-  $existingNodes = @($xml.jsplugins.SelectNodes("jsplugin[@name='$AddinName']"))
+  $existingNodes = @($root.SelectNodes("jsplugin[@name='$AddinName']"))
   foreach ($n in $existingNodes) {
-    [void]$xml.jsplugins.RemoveChild($n)
+    [void]$root.RemoveChild($n)
   }
   $node = $xml.CreateElement('jsplugin')
   $node.SetAttribute('type', 'wps')
@@ -54,7 +56,7 @@ if (Test-Path $PublishPath) {
   $node.SetAttribute('version', $Version)
   $node.SetAttribute('enable', 'enable_dev')
   $node.SetAttribute('install', 'null')
-  [void]$xml.jsplugins.AppendChild($node)
+  [void]$root.AppendChild($node)
   [System.IO.File]::WriteAllText($PublishPath, $xml.OuterXml, $utf8NoBom)
 } else {
   $xmlText = @"

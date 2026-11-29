@@ -273,7 +273,7 @@ export function FormatSettings(props: FormatSettingsProps): React.ReactElement {
               value={draft.page.pageNumberStyle}
               onChange={e => updateDraft(t => { t.page.pageNumberStyle = e.target.value as PageNumberStyle })}
             >
-              <option value="gbt">公文一字线 (— 1 —)</option>
+              <option value="gbt">公文一字线（宋体四号双面）</option>
               <option value="center">底部居中数字</option>
               <option value="none">不检查页码</option>
             </select>

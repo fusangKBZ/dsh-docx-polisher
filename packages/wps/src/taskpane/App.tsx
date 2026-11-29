@@ -10,7 +10,7 @@ import {
   saveWpsSettings,
   type WpsAddinSettings,
 } from '../settings-store.ts'
-import { getWpsBridge } from '../wps-bridge.ts'
+import { getWpsBridge, setCurrentTaskPaneWidth } from '../wps-bridge.ts'
 import {
   RIBBON_CMD_STORAGE_KEY,
   type RibbonCommandPayload,
@@ -20,10 +20,12 @@ import { FormatTab } from './FormatTab.tsx'
 import { ReviewTab } from './ReviewTab.tsx'
 import { SelectionTab } from './SelectionTab.tsx'
 import { SettingsTab } from './SettingsTab.tsx'
+import { TitlePolishTab } from './TitlePolishTab.tsx'
+import { TypoCheckTab } from './TypoCheckTab.tsx'
 
 function initialTabFromHash(): TaskPaneTabId {
-  const m = /tab=(selection|review|format|settings)/.exec(window.location.hash)
-  return (m?.[1] as TaskPaneTabId | undefined) ?? 'selection'
+  const m = /tab=(typo|title-polish|selection|review|format|settings)/.exec(window.location.hash)
+  return (m?.[1] as TaskPaneTabId | undefined) ?? 'typo'
 }
 
 export function App() {
@@ -42,10 +44,22 @@ export function App() {
     }
   })
   const [toast, setToast] = useState<{ kind: 'info' | 'success' | 'error'; text: string } | null>(null)
+  const [widePane, setWidePane] = useState(false)
+  const [typoTrigger, setTypoTrigger] = useState<{ seq: number } | null>(null)
+  const [titlePolishTrigger, setTitlePolishTrigger] = useState<{ seq: number } | null>(null)
   const [selectionTrigger, setSelectionTrigger] = useState<{ seq: number; mode: OptimizeMode } | null>(null)
   const [reviewTrigger, setReviewTrigger] = useState<{ seq: number; mode: OptimizeMode } | null>(null)
   const [formatTrigger, setFormatTrigger] = useState<{ seq: number; action: 'inspect' | 'quick-fix' } | null>(null)
   const lastCmdIdRef = useRef<number>(0)
+
+  const toggleWidePane = () => {
+    const next = !widePane
+    setWidePane(next)
+    const ok = setCurrentTaskPaneWidth(next ? 680 : 500)
+    if (!ok && !docInfo.isMock) {
+      notify('info', '当前 WPS 版本不支持脚本调整窗格宽度，可拖动左边缘自由拉宽以获得更佳并排预览效果')
+    }
+  }
 
   const notify = useCallback((kind: 'info' | 'success' | 'error', text: string) => {
     setToast({ kind, text })
@@ -78,7 +92,11 @@ export function App() {
       lastCmdIdRef.current = cmd.id
       setTab(cmd.tab)
       refreshDocInfo()
-      if (cmd.action === 'selection-ai' && cmd.mode) {
+      if (cmd.action === 'typo-check') {
+        setTypoTrigger({ seq: cmd.id })
+      } else if (cmd.action === 'title-polish') {
+        setTitlePolishTrigger({ seq: cmd.id })
+      } else if (cmd.action === 'selection-ai' && cmd.mode) {
         setSelectionTrigger({ seq: cmd.id, mode: cmd.mode })
       } else if (cmd.action === 'full-review') {
         setReviewTrigger({ seq: cmd.id, mode: cmd.mode ?? 'polish' })
@@ -133,27 +151,39 @@ export function App() {
       <header className="wps-header">
         <div className="wps-header-top">
           <div className="wps-brand">
-            <span>公文润色与规范审校</span>
+            <span>公文润色审校</span>
             <span className={`wps-badge ${docInfo.isMock ? 'mock' : 'live'}`}>
-              {docInfo.isMock ? '浏览器预览' : 'WPS 已连接'}
+              {docInfo.isMock ? '预览' : '已连接'}
             </span>
           </div>
-          <button type="button" className="wps-btn sm" onClick={refreshDocInfo}>
-            刷新文档
-          </button>
+          <div className="wps-row">
+            <button
+              type="button"
+              className={`wps-btn sm ${widePane ? 'primary' : ''}`}
+              title="切换宽屏并排预览宽度"
+              onClick={toggleWidePane}
+            >
+              {widePane ? '标准宽' : '宽屏并排'}
+            </button>
+            <button type="button" className="wps-btn sm" onClick={refreshDocInfo}>
+              刷新
+            </button>
+          </div>
         </div>
         <div className="wps-doc-meta" title={docInfo.fullName || docInfo.name}>
-          当前文档：{docInfo.name}（{docInfo.paragraphCount} 段 · 模板：{activeTemplate.name}）
+          {docInfo.name} · {docInfo.paragraphCount} 段 · {activeTemplate.name}
         </div>
       </header>
 
       <nav className="wps-tabs">
         {(
           [
+            ['typo', '错字语法'],
+            ['title-polish', '标题润色'],
             ['selection', '选区审校'],
             ['review', '全篇审阅'],
             ['format', '规范排版'],
-            ['settings', '模型设置'],
+            ['settings', '设置'],
           ] as Array<[TaskPaneTabId, string]>
         ).map(([id, label]) => (
           <button
@@ -181,6 +211,26 @@ export function App() {
       )}
 
       <main className="wps-body">
+        {tab === 'typo' && (
+          <TypoCheckTab
+            bridge={bridge}
+            template={activeTemplate}
+            settings={settings}
+            triggerCheck={typoTrigger}
+            onNotify={notify}
+            onNeedSettings={() => setTab('settings')}
+          />
+        )}
+        {tab === 'title-polish' && (
+          <TitlePolishTab
+            bridge={bridge}
+            template={activeTemplate}
+            settings={settings}
+            triggerPolish={titlePolishTrigger}
+            onNotify={notify}
+            onNeedSettings={() => setTab('settings')}
+          />
+        )}
         {tab === 'selection' && (
           <SelectionTab
             bridge={bridge}

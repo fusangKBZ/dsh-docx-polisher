@@ -7260,6 +7260,7 @@ const MODE_LABELS = {
 	polish: "AI 润色",
 	verify: "核实查验",
 	proofread: "错别字校稿",
+	typo: "错字语法核查",
 	custom: "自定义优化"
 };
 function clampCardPos(left, top, cardW = 460, cardH = 440) {
@@ -9958,7 +9959,7 @@ function FormatSettings(props) {
 								children: [
 									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
 										value: "gbt",
-										children: "公文一字线 (— 1 —)"
+										children: "公文一字线（宋体四号双面）"
 									}),
 									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
 										value: "center",

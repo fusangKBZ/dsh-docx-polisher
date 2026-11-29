@@ -44,6 +44,12 @@ export interface FormatTemplate {
     gridLinesPerPage: number
     gridCharsPerLine: number
     pageNumberStyle: PageNumberStyle
+    /** Whether page numbers use duplex odd/even alignment (GB/T 9704: odd right -1ch, even left +1ch) */
+    pageNumberDuplex?: boolean
+    /** Font name for footer page numbers (GB/T 9704: 宋体) */
+    pageNumberFont?: string
+    /** Font size in pt for footer page numbers (GB/T 9704: 14pt / 四号) */
+    pageNumberSizePt?: number
   }
   body: {
     zhFont: string
@@ -159,6 +165,16 @@ export interface PageSetupInfo {
   marginLeftMm?: number
   marginRightMm?: number
   hasFooterPageNumber: boolean
+  /** True when OddAndEvenPagesHeaderFooter / evenAndOddHeaders is enabled */
+  pageNumberDuplex?: boolean
+  /** Detected footer page number font family */
+  pageNumberFont?: string
+  /** Detected footer page number font size in pt */
+  pageNumberSizePt?: number
+  /** True when multiple/duplicate page number fields or frames exist in the same footer */
+  pageNumberDuplicate?: boolean
+  /** Total detected page number items in the primary footer */
+  pageNumberCount?: number
 }
 
 export interface DocxCommentRecord {
@@ -187,7 +203,61 @@ export interface InspectResult {
   }
 }
 
-export type OptimizeMode = 'polish' | 'verify' | 'proofread' | 'custom'
+export type OptimizeMode = 'polish' | 'verify' | 'proofread' | 'typo' | 'custom'
+
+export type BasicTextIssueKind = 'typo' | 'grammar' | 'punctuation' | 'duplication'
+
+export type HeadingHierarchyLevel = 1 | 2 | 3 | 4 | 5
+export type TitlePolishStyle = 'govdoc-verb' | 'parallel-concise' | 'ultra-brief' | 'custom'
+
+export interface ExtractedTitleItem {
+  id: string
+  paragraphIndex: number
+  level: HeadingHierarchyLevel
+  levelLabel: string
+  numberingPrefix: string
+  /** Exact substring inside fullParagraphText to replace (includes numberingPrefix & lead-in delimiter) */
+  headingSpan: string
+  /** Pure heading wording without prefix and trailing punctuation */
+  titleBody: string
+  /** True when body prose follows on the same paragraph after this lead-in subheading */
+  isInlineLeadIn: boolean
+  fullParagraphText: string
+  /** Subordinate prose or child-item context summary for semantic abstraction */
+  contextSummary: string
+}
+
+export interface TitlePolishSuggestion {
+  id: string
+  itemId: string
+  paragraphIndex: number
+  level: HeadingHierarchyLevel
+  levelLabel: string
+  numberingPrefix: string
+  isInlineLeadIn: boolean
+  /** Exact targetSpan inside the paragraph */
+  targetSpan: string
+  originalHeading: string
+  suggestedHeading: string
+  reason: string
+  dimensions?: string[]
+}
+
+export interface BasicTextIssue {
+  id: string
+  paragraphIndex: number
+  kind: BasicTextIssueKind
+  source: 'local' | 'ai'
+  /** Exact wrong span inside originalText, if localized */
+  targetSpan?: string
+  /** Suggested replacement for targetSpan (when targetSpan is provided) */
+  suggestedSpan?: string
+  originalText: string
+  suggestedText: string
+  reason: string
+  findings?: string[]
+  commentOnly?: boolean
+}
 
 export interface ParagraphSuggestion {
   id: string
@@ -197,6 +267,8 @@ export interface ParagraphSuggestion {
   targetSpan?: string
   suggestedText: string
   mode: OptimizeMode
+  /** Sub-category populated especially in 'typo' / basic proofreading mode */
+  issueCategory?: BasicTextIssueKind
   reason: string
   /** Extra verification findings / risk notes (especially for 'verify' mode) */
   findings?: string[]

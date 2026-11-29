@@ -1,9 +1,9 @@
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
+import { diffChars } from "diff";
 import JSZip from "jszip";
 import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
-import { diffChars } from "diff";
 
 //#region ../core/src/ooxml/templates.ts
 const PAPER_DIMENSIONS_MM = {
@@ -27,7 +27,7 @@ const GBT9704_TEMPLATE = {
 	id: "gbt9704",
 	name: "党政公文 (GB/T 9704)",
 	badge: "国标内置",
-	description: "A4 版心（上37/下35/左28/右26mm、22行×28字），2号小标宋标题，3号仿宋正文固定行距28磅，规范四级公文标题序数与一字线页码。",
+	description: "A4 版心（上37/下35/左28/右26mm、22行×28字），2号小标宋标题，3号仿宋正文固定行距28磅，四级公文标题序数与宋体四号双面奇偶页码。",
 	builtin: true,
 	category: "govdoc",
 	page: {
@@ -40,7 +40,10 @@ const GBT9704_TEMPLATE = {
 		enableDocGrid: true,
 		gridLinesPerPage: 22,
 		gridCharsPerLine: 28,
-		pageNumberStyle: "gbt"
+		pageNumberStyle: "gbt",
+		pageNumberDuplex: true,
+		pageNumberFont: "宋体",
+		pageNumberSizePt: 14
 	},
 	body: {
 		zhFont: "仿宋_GB2312",
@@ -163,7 +166,10 @@ const ACADEMIC_TEMPLATE = {
 		enableDocGrid: false,
 		gridLinesPerPage: 38,
 		gridCharsPerLine: 38,
-		pageNumberStyle: "center"
+		pageNumberStyle: "center",
+		pageNumberDuplex: false,
+		pageNumberFont: "宋体",
+		pageNumberSizePt: 10.5
 	},
 	body: {
 		zhFont: "宋体",
@@ -279,7 +285,10 @@ const BUSINESS_TEMPLATE = {
 		enableDocGrid: false,
 		gridLinesPerPage: 36,
 		gridCharsPerLine: 40,
-		pageNumberStyle: "center"
+		pageNumberStyle: "center",
+		pageNumberDuplex: false,
+		pageNumberFont: "宋体",
+		pageNumberSizePt: 10.5
 	},
 	body: {
 		zhFont: "微软雅黑",
@@ -623,15 +632,52 @@ function inspectDocumentSnapshot(snapshot, template) {
 		suggestion: `统一设置页边距为上 ${template.page.marginTopMm} / 下 ${template.page.marginBottomMm} / 左 ${template.page.marginLeftMm} / 右 ${template.page.marginRightMm} mm。`,
 		autoFixable: true
 	});
-	if (template.page.pageNumberStyle !== "none" && !page.hasFooterPageNumber) addDiag({
-		category: "page-number",
-		severity: "warning",
-		ruleCode: "PAGE_NUMBER_MISSING",
-		title: "缺少规范页脚页码",
-		message: template.page.pageNumberStyle === "gbt" ? "未检测到页脚页码（GB/T 9704 要求 4 号半角宋体阿拉伯数字，左右加一字线 — 1 —）。" : "未检测到文档页脚页码。",
-		suggestion: "自动插入规范页脚页码域。",
-		autoFixable: true
-	});
+	if (template.page.pageNumberStyle !== "none") {
+		const isGbt = template.page.pageNumberStyle === "gbt";
+		const expectedDuplex = template.page.pageNumberDuplex ?? isGbt;
+		const expectedFont = template.page.pageNumberFont ?? (isGbt ? "宋体" : void 0);
+		const expectedSize = template.page.pageNumberSizePt ?? (isGbt ? 14 : void 0);
+		if (!page.hasFooterPageNumber) addDiag({
+			category: "page-number",
+			severity: "warning",
+			ruleCode: "PAGE_NUMBER_MISSING",
+			title: "缺少规范页脚页码",
+			message: isGbt ? `未检测到页脚页码（规范要求 ${expectedFont ?? "宋体"} ${expectedSize ?? 14}pt 四号字，${expectedDuplex ? "双面打印奇右偶左空一字，" : ""}左右加一字线 — 1 —）。` : "未检测到文档页脚页码。",
+			suggestion: "一键排版自动生成规范页脚页码域。",
+			autoFixable: true
+		});
+		else {
+			if (page.pageNumberDuplicate) addDiag({
+				category: "page-number",
+				severity: "error",
+				ruleCode: "PAGE_NUMBER_DUPLICATE",
+				title: "页脚存在重复页码",
+				message: `检测到页脚包含多处页码对象（共 ${page.pageNumberCount ?? 2} 处），可能导致页码重叠或错位。`,
+				suggestion: "一键排版会自动清理旧页码与浮动页码框，再重新写入唯一规范页码。",
+				autoFixable: true
+			});
+			const badFont = Boolean(expectedFont && page.pageNumberFont && !fontsMatch(page.pageNumberFont, expectedFont));
+			const badSize = Boolean(expectedSize !== void 0 && page.pageNumberSizePt !== void 0 && Math.abs(page.pageNumberSizePt - expectedSize) > .5);
+			if (badFont || badSize) addDiag({
+				category: "page-number",
+				severity: "warning",
+				ruleCode: "PAGE_NUMBER_FORMAT",
+				title: "页码字体或字号不规范",
+				message: `当前页码为「${page.pageNumberFont ?? "默认"} ${page.pageNumberSizePt ?? "默认"}pt」，规范要求「${expectedFont ?? "宋体"} ${expectedSize ?? 14}pt（四号）」。`,
+				suggestion: `统一将页码字体设为${expectedFont ?? "宋体"}、字号设为 ${expectedSize ?? 14}pt。`,
+				autoFixable: true
+			});
+			if (expectedDuplex && page.pageNumberDuplex === false) addDiag({
+				category: "page-number",
+				severity: "warning",
+				ruleCode: "PAGE_NUMBER_DUPLEX",
+				title: "页码未开启双面打印（奇偶页不同）",
+				message: "公文规范要求双面打印版式：奇数页页码居右空一字，偶数页页码居左空一字。",
+				suggestion: "一键排版将自动开启奇偶页不同并设置双面页码版式。",
+				autoFixable: true
+			});
+		}
+	}
 	let consecutiveBlanks = 0;
 	for (const para of paragraphs) {
 		const trimmed = para.text.trim();
@@ -1403,14 +1449,37 @@ async function readPageSetup(handle) {
 		}
 	}
 	let hasFooterPageNumber = false;
+	let pageNumberDuplex;
+	let pageNumberFont;
+	let pageNumberSizePt;
+	let pageNumberCount = 0;
+	let pageNumberDuplicate = false;
+	const settingsFile = handle.zip.file("word/settings.xml");
+	if (settingsFile) {
+		const settingsXml = await settingsFile.async("string");
+		pageNumberDuplex = /<w:evenAndOddHeaders(?:\s[^>]*)?(?:\/>|>)/i.test(settingsXml);
+	} else pageNumberDuplex = false;
 	const footerFiles = Object.keys(handle.zip.files).filter((k) => /^word\/footer\d*\.xml$/i.test(k));
 	for (const fname of footerFiles) {
 		const file = handle.zip.file(fname);
 		if (!file) continue;
 		const xml = await file.async("string");
-		if (/\bPAGE\b|<w:pgNum\b/i.test(xml)) {
+		const pageMatches = xml.match(/\bPAGE\b|<w:pgNum\b/gi);
+		if (pageMatches && pageMatches.length > 0) {
 			hasFooterPageNumber = true;
-			break;
+			pageNumberCount = Math.max(pageNumberCount, pageMatches.length);
+			if (pageMatches.length > 1) pageNumberDuplicate = true;
+			if (!pageNumberFont) {
+				const fontMatch = /w:eastAsia="([^"]+)"|w:ascii="([^"]+)"/i.exec(xml);
+				pageNumberFont = fontMatch?.[1] || fontMatch?.[2];
+			}
+			if (pageNumberSizePt === void 0) {
+				const szMatch = /<w:sz\s+[^>]*w:val="(\d+)"/i.exec(xml);
+				if (szMatch) {
+					const hp = Number(szMatch[1]);
+					if (Number.isFinite(hp) && hp > 0) pageNumberSizePt = Math.round(hp / 2 * 10) / 10;
+				}
+			}
 		}
 	}
 	return {
@@ -1420,7 +1489,12 @@ async function readPageSetup(handle) {
 		marginBottomMm,
 		marginLeftMm,
 		marginRightMm,
-		hasFooterPageNumber
+		hasFooterPageNumber,
+		pageNumberDuplex,
+		pageNumberFont,
+		pageNumberSizePt,
+		pageNumberDuplicate,
+		pageNumberCount
 	};
 }
 function readComments(handle, pEls) {
@@ -2023,28 +2097,53 @@ function fixPageSetup(handle, template) {
 	}
 	return 1;
 }
-function ensureFooterPageNumber(handle, template) {
-	if (template.page.pageNumberStyle === "none") return 0;
-	if (Object.keys(handle.zip.files).filter((k) => /^word\/footer\d*\.xml$/i.test(k)).length > 0) return 0;
-	const isGbt = template.page.pageNumberStyle === "gbt";
-	const font = isGbt ? "宋体" : template.body.enFont;
-	const sizeHp = String(ptToHalfPoints(isGbt ? 14 : 10.5));
-	const footerDoc = parseXml(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+const SETTINGS_REL_TYPE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings";
+const SETTINGS_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml";
+async function setEvenAndOddHeadersSetting(handle, enabled) {
+	const existing = handle.zip.file("word/settings.xml");
+	let settingsDoc;
+	if (existing) settingsDoc = parseXml(await existing.async("string"));
+	else {
+		if (!enabled) return;
+		settingsDoc = parseXml(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:settings xmlns:w="${W_NS}"/>`);
+		ensureContentTypeOverride(handle.contentTypesXml, "/word/settings.xml", SETTINGS_CONTENT_TYPE);
+		ensureDocumentRel(handle.documentRelsXml, SETTINGS_REL_TYPE, "settings.xml");
+	}
+	const root = settingsDoc.documentElement;
+	if (!root) return;
+	const existingNode = firstDirectChild(root, "evenAndOddHeaders");
+	if (enabled && !existingNode) {
+		const node = createWElement(settingsDoc, "evenAndOddHeaders");
+		root.appendChild(node);
+	} else if (!enabled && existingNode) root.removeChild(existingNode);
+	handle.zip.file("word/settings.xml", serializeXml(settingsDoc));
+}
+function buildStandardFooterXml(opts) {
+	const sizeHp = String(ptToHalfPoints(opts.sizePt));
+	const indentTwips = String(ptToTwips(opts.sizePt));
+	const indXml = opts.indentSide === "right" ? `<w:ind w:rightChars="100" w:right="${indentTwips}"/>` : opts.indentSide === "left" ? `<w:ind w:leftChars="100" w:left="${indentTwips}"/>` : "";
+	const rPrXml = `<w:rPr><w:rFonts w:ascii="${opts.font}" w:hAnsi="${opts.font}" w:eastAsia="${opts.font}" w:cs="${opts.font}"/><w:sz w:val="${sizeHp}"/><w:szCs w:val="${sizeHp}"/></w:rPr>`;
+	return parseXml(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:ftr xmlns:w="${W_NS}">
   <w:p>
-    <w:pPr><w:jc w:val="center"/></w:pPr>
-    ${isGbt ? `<w:r><w:rPr><w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:eastAsia="${font}"/><w:sz w:val="${sizeHp}"/><w:szCs w:val="${sizeHp}"/></w:rPr><w:t xml:space="preserve">— </w:t></w:r>` : ""}
-    <w:r><w:fldChar w:fldCharType="begin"/></w:r>
-    <w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>
-    <w:r><w:fldChar w:fldCharType="separate"/></w:r>
-    <w:r><w:rPr><w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:eastAsia="${font}"/><w:sz w:val="${sizeHp}"/><w:szCs w:val="${sizeHp}"/></w:rPr><w:t>1</w:t></w:r>
-    <w:r><w:fldChar w:fldCharType="end"/></w:r>
-    ${isGbt ? `<w:r><w:rPr><w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:eastAsia="${font}"/><w:sz w:val="${sizeHp}"/><w:szCs w:val="${sizeHp}"/></w:rPr><w:t xml:space="preserve"> —</w:t></w:r>` : ""}
+    <w:pPr>${indXml}<w:jc w:val="${opts.align}"/>${rPrXml}</w:pPr>
+    ${opts.isGbt ? `<w:r>${rPrXml}<w:t xml:space="preserve">— </w:t></w:r>` : ""}
+    <w:r>${rPrXml}<w:fldChar w:fldCharType="begin"/></w:r>
+    <w:r>${rPrXml}<w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>
+    <w:r>${rPrXml}<w:fldChar w:fldCharType="separate"/></w:r>
+    <w:r>${rPrXml}<w:t>1</w:t></w:r>
+    <w:r>${rPrXml}<w:fldChar w:fldCharType="end"/></w:r>
+    ${opts.isGbt ? `<w:r>${rPrXml}<w:t xml:space="preserve"> —</w:t></w:r>` : ""}
   </w:p>
 </w:ftr>`);
-	handle.zip.file("word/footer1.xml", serializeXml(footerDoc));
-	ensureContentTypeOverride(handle.contentTypesXml, "/word/footer1.xml", FOOTER_CONTENT_TYPE);
-	const rId = ensureDocumentRel(handle.documentRelsXml, FOOTER_REL_TYPE, "footer1.xml");
+}
+async function ensureFooterPageNumber(handle, template) {
+	if (template.page.pageNumberStyle === "none") return 0;
+	const isGbt = template.page.pageNumberStyle === "gbt";
+	const isDuplex = template.page.pageNumberDuplex ?? isGbt;
+	const font = template.page.pageNumberFont ?? (isGbt ? "宋体" : template.body.enFont);
+	const sizePt = template.page.pageNumberSizePt ?? (isGbt ? 14 : 10.5);
 	const doc = handle.documentXml;
 	const body = getBodyElement(doc);
 	const sectPr = firstDirectChild(body, "sectPr") ?? (() => {
@@ -2052,12 +2151,51 @@ function ensureFooterPageNumber(handle, template) {
 		body.appendChild(el);
 		return el;
 	})();
-	const footerRef = createWElement(doc, "footerReference");
-	setWAttr(footerRef, "type", "default");
-	footerRef.setAttributeNS(R_NS, "r:id", rId);
-	const firstChild = sectPr.firstChild;
-	if (firstChild) sectPr.insertBefore(footerRef, firstChild);
-	else sectPr.appendChild(footerRef);
+	for (const oldRef of directChildren(sectPr, "footerReference")) sectPr.removeChild(oldRef);
+	for (const key of Object.keys(handle.zip.files)) if (/^word\/footer\d*\.xml$/i.test(key)) handle.zip.remove(key);
+	await setEvenAndOddHeadersSetting(handle, isDuplex);
+	const insertFooterRef = (type, rId) => {
+		const ref = createWElement(doc, "footerReference");
+		setWAttr(ref, "type", type);
+		ref.setAttributeNS(R_NS, "r:id", rId);
+		const firstChild = sectPr.firstChild;
+		if (firstChild) sectPr.insertBefore(ref, firstChild);
+		else sectPr.appendChild(ref);
+	};
+	if (isDuplex) {
+		const oddDoc = buildStandardFooterXml({
+			isGbt,
+			font,
+			sizePt,
+			align: "right",
+			indentSide: "right"
+		});
+		const evenDoc = buildStandardFooterXml({
+			isGbt,
+			font,
+			sizePt,
+			align: "left",
+			indentSide: "left"
+		});
+		handle.zip.file("word/footer1.xml", serializeXml(oddDoc));
+		ensureContentTypeOverride(handle.contentTypesXml, "/word/footer1.xml", FOOTER_CONTENT_TYPE);
+		const oddRelId = ensureDocumentRel(handle.documentRelsXml, FOOTER_REL_TYPE, "footer1.xml");
+		handle.zip.file("word/footer2.xml", serializeXml(evenDoc));
+		ensureContentTypeOverride(handle.contentTypesXml, "/word/footer2.xml", FOOTER_CONTENT_TYPE);
+		insertFooterRef("even", ensureDocumentRel(handle.documentRelsXml, FOOTER_REL_TYPE, "footer2.xml"));
+		insertFooterRef("default", oddRelId);
+	} else {
+		const centerDoc = buildStandardFooterXml({
+			isGbt,
+			font,
+			sizePt,
+			align: "center",
+			indentSide: "none"
+		});
+		handle.zip.file("word/footer1.xml", serializeXml(centerDoc));
+		ensureContentTypeOverride(handle.contentTypesXml, "/word/footer1.xml", FOOTER_CONTENT_TYPE);
+		insertFooterRef("default", ensureDocumentRel(handle.documentRelsXml, FOOTER_REL_TYPE, "footer1.xml"));
+	}
 	return 1;
 }
 function getHeadingRuleForRole(template, role) {
@@ -2109,7 +2247,7 @@ async function applyDocxFixesAndEdits(buffer, options) {
 	}
 	if (options.applyFormatFixes) {
 		if (allowCat("page")) formatFixesApplied += fixPageSetup(handle, template);
-		if (allowCat("page-number") && template.rules.autoInsertPageNumbers) formatFixesApplied += ensureFooterPageNumber(handle, template);
+		if (allowCat("page-number") && template.rules.autoInsertPageNumbers) formatFixesApplied += await ensureFooterPageNumber(handle, template);
 		const toRemoveBlanks = [];
 		let consecutiveBlanks = 0;
 		for (let i = 0; i < initialParagraphs.length; i++) {
@@ -2297,7 +2435,7 @@ function extractSuggestionsTolerant(raw) {
 				const candidate = sanitized.slice(objStart, i + 1).replace(/,\s*([}\]])/g, "$1");
 				try {
 					const obj = JSON.parse(candidate);
-					if (obj && typeof obj === "object" && typeof obj.paragraphIndex === "number") items.push(obj);
+					if (obj && typeof obj === "object" && (typeof obj.paragraphIndex === "number" || typeof obj.paragraphId === "string")) items.push(obj);
 				} catch {}
 				objStart = -1;
 			}
@@ -2383,6 +2521,7 @@ async function runSelectionAiWithInvoker(invokeLlm, params) {
 		polish: "任务：对划选片段进行高质量润色改写。保持原意不变，去除口语化与冗余，使其高度符合目标文档语体与庄重流畅度。",
 		verify: "任务：对划选片段进行严谨核实与风险排查。重点核查：前后文逻辑一致性、时间/数字/称谓/公文要素是否准确、政策法规/术语表述是否存在歧义或存疑处。绝不编造事实；若需人工确认请明确列出核查要点。仅在发现明确错误时给出改写建议，否则 suggestedText 保持与原文一致。",
 		proofread: "任务：对划选片段进行逐字精校。排查错别字、形近字、多字漏字、标点错误、语法病句与词语搭配不当，给出最小必要修正。",
+		typo: "任务：严格进行基础错别字与语法错误核查。只查找并修正：错别字、形近字/同音字误用、多字漏字、语病（主谓/动宾搭配不当、成分残缺、语序颠倒、否定失当、指代不明）及标点硬错。严禁进行文风润色、同义词替换或非必要改写；若无明确基础错误，suggestedText 必须与原文完全一致。",
 		custom: `任务：严格按照用户自定义指令修改或审查划选片段。用户指令：${params.customInstruction?.trim() || "优化表达"}`
 	};
 	const res = await invokeLlm({
@@ -2444,6 +2583,140 @@ function splitParagraphBatches(paragraphs, maxPerBatch = 15, maxCharsPerBatch = 
 	if (current.length > 0) batches.push(current);
 	return batches;
 }
+function normalizeForAlignment(s) {
+	return s.replace(/[\s，。、；：！？（）()“”"‘’'【】[\]《》〈〉—–\-_·•.,;:!?/\\]+/g, "").toLowerCase();
+}
+function buildBigramMultiset(norm) {
+	const map = /* @__PURE__ */ new Map();
+	for (let i = 0; i < norm.length - 1; i++) {
+		const bg = norm.slice(i, i + 2);
+		map.set(bg, (map.get(bg) ?? 0) + 1);
+	}
+	return map;
+}
+function bigramDice(aNorm, bNorm) {
+	if (aNorm.length < 2 || bNorm.length < 2) {
+		if (!aNorm || !bNorm) return 0;
+		return aNorm === bNorm ? 1 : 0;
+	}
+	const aMap = buildBigramMultiset(aNorm);
+	const bMap = buildBigramMultiset(bNorm);
+	let shared = 0;
+	for (const [bg, cnt] of aMap) {
+		const bCnt = bMap.get(bg);
+		if (bCnt) shared += Math.min(cnt, bCnt);
+	}
+	return 2 * shared / (aNorm.length - 1 + (bNorm.length - 1));
+}
+function bigramRecall(sourceNorm, probeNorm) {
+	if (probeNorm.length < 2) return probeNorm && sourceNorm.includes(probeNorm) ? 1 : 0;
+	if (sourceNorm.includes(probeNorm)) return 1;
+	const sMap = buildBigramMultiset(sourceNorm);
+	const pMap = buildBigramMultiset(probeNorm);
+	let shared = 0;
+	for (const [bg, cnt] of pMap) {
+		const sCnt = sMap.get(bg);
+		if (sCnt) shared += Math.min(cnt, sCnt);
+	}
+	return shared / (probeNorm.length - 1);
+}
+function extractQuotedSnippets(texts) {
+	const out = [];
+	const re = /[“"「『《]([^”"」』》]{2,36})[”"」』》]/g;
+	for (const t of texts) {
+		re.lastIndex = 0;
+		let m;
+		while ((m = re.exec(t)) !== null) {
+			const norm = normalizeForAlignment(m[1] ?? "");
+			if (norm.length >= 2) out.push(norm);
+		}
+	}
+	return out;
+}
+function computeParagraphAlignmentScore(paraText, item) {
+	const srcNorm = normalizeForAlignment(paraText);
+	if (!srcNorm) return 0;
+	let bestSignal = 0;
+	if (typeof item.originalExcerpt === "string" && item.originalExcerpt.trim()) {
+		const excNorm = normalizeForAlignment(item.originalExcerpt);
+		if (excNorm.length >= 3) bestSignal = Math.max(bestSignal, bigramRecall(srcNorm, excNorm));
+	}
+	if (typeof item.suggestedText === "string" && item.suggestedText.trim()) {
+		const sugNorm = normalizeForAlignment(item.suggestedText);
+		if (sugNorm.length >= 4) bestSignal = Math.max(bestSignal, bigramDice(srcNorm, sugNorm));
+	}
+	const notes = [];
+	if (typeof item.reason === "string") notes.push(item.reason);
+	if (Array.isArray(item.findings)) {
+		for (const f of item.findings) if (typeof f === "string") notes.push(f);
+	}
+	const quotes = extractQuotedSnippets(notes);
+	if (quotes.length > 0) {
+		let matched = 0;
+		for (const q of quotes) if (srcNorm.includes(q)) matched++;
+		const quoteRatio = matched / quotes.length;
+		if (matched > 0) bestSignal = Math.max(bestSignal, .45 + .5 * quoteRatio);
+	}
+	return bestSignal;
+}
+function resolveItemParagraphInBatch(batch, item) {
+	if (batch.length === 0) return null;
+	const byPid = /* @__PURE__ */ new Map();
+	const byRealIndex = /* @__PURE__ */ new Map();
+	batch.forEach((p, idx) => {
+		byPid.set(`P${idx + 1}`, p);
+		byRealIndex.set(p.index, p);
+	});
+	let initial;
+	if (typeof item.paragraphId === "string") {
+		const cleaned = item.paragraphId.trim().replace(/^[\[\s]+|[\]\s]+$/g, "").toUpperCase();
+		const pMatch = /^P(\d+)$/.exec(cleaned);
+		if (pMatch) initial = byPid.get(`P${Number(pMatch[1])}`);
+		else {
+			const nMatch = /^#?(\d+)$/.exec(cleaned);
+			if (nMatch) {
+				const n = Number(nMatch[1]);
+				initial = byRealIndex.get(n) ?? (n >= 1 && n <= batch.length ? batch[n - 1] : void 0);
+			}
+		}
+	}
+	if (!initial && typeof item.paragraphIndex === "number" && Number.isInteger(item.paragraphIndex)) initial = byRealIndex.get(item.paragraphIndex) ?? (item.paragraphIndex >= 0 && item.paragraphIndex < batch.length ? batch[item.paragraphIndex] : void 0);
+	if (batch.length === 1) {
+		const only = batch[0];
+		const score = computeParagraphAlignmentScore(only.text, item);
+		if (initial || score >= .35) return {
+			para: only,
+			score
+		};
+		return null;
+	}
+	let bestPara = batch[0];
+	let bestScore = -1;
+	for (const p of batch) {
+		const s = computeParagraphAlignmentScore(p.text, item);
+		if (s > bestScore) {
+			bestScore = s;
+			bestPara = p;
+		}
+	}
+	if (initial) {
+		const initialScore = computeParagraphAlignmentScore(initial.text, item);
+		if (bestPara.index !== initial.index && bestScore >= .35 && bestScore >= initialScore + .22) return {
+			para: bestPara,
+			score: bestScore
+		};
+		if ((typeof item.suggestedText === "string" ? normalizeForAlignment(item.suggestedText).length : 0) >= 20 && initialScore < .12 && bestScore < .25) return null;
+		return {
+			para: initial,
+			score: initialScore
+		};
+	}
+	if (bestScore >= .45) return {
+		para: bestPara,
+		score: bestScore
+	};
+	return null;
+}
 async function runDocumentAiOptimizeWithInvoker(invokeLlm, params) {
 	const targets = params.paragraphs.filter((p) => p.role !== "blank" && p.role !== "date" && p.role !== "signature" && p.text.trim().length >= 4);
 	if (targets.length === 0) throw new Error("文档中没有可供 AI 优化的正文段落");
@@ -2451,6 +2724,7 @@ async function runDocumentAiOptimizeWithInvoker(invokeLlm, params) {
 		polish: "公文语体润色：去口语化、增强庄重感与条理性、精炼标题与表述。",
 		verify: "逻辑与规范核实：检查前后矛盾、要素缺失、称谓与数据疑点，输出需核实意见（无需改原文时标 commentOnly: true）。",
 		proofread: "全文校稿：排查错别字、错词、标点、病句与重复表达。",
+		typo: "严格基础纠错（仅查错别字、形近/同音字、多字漏字、病句语法错误、标点硬错）：绝对禁止润色文风或改写无错误的正常句子！仅返回确实存在基础硬伤的段落，并按最小范围给出修正，且在每条中标注 issueCategory（取值限定为 \"typo\" | \"grammar\" | \"punctuation\" | \"duplication\"）。",
 		custom: `按用户要求优化：${params.customInstruction?.trim() || "全面优化"}`
 	};
 	const system = [
@@ -2458,11 +2732,11 @@ async function runDocumentAiOptimizeWithInvoker(invokeLlm, params) {
 		`模板规范：${styleGuideForTemplate(params.template)}`,
 		`优化模式：${modeDesc[params.mode]}`,
 		"仅返回有实质改进或风险提示的段落（表现良好的段落请跳过）。",
+		"【严格对齐要求】每一段都以 [P1]、[P2]... 标号开头：paragraphId 必须严格照抄该段方括号内的标号（如 \"P2\"），严禁自行顺延编号或跨段张冠李戴；originalExcerpt 必须原样抄录该段原文开头约 10 个字用于校验。",
 		"必须只返回一个合法 JSON 对象，不要输出 Markdown 代码块或其他说明；字符串内引号统一使用中文全角“”，不要使用未转义的英文双引号或真实换行：",
-		"{\"suggestions\": [{\"paragraphIndex\": 0, \"suggestedText\": \"修改后的整段文本\", \"reason\": \"简明修改或核实说明\", \"findings\": [\"要点1\"], \"commentOnly\": false}]}"
+		params.mode === "typo" ? "{\"suggestions\": [{\"paragraphId\": \"P1\", \"originalExcerpt\": \"原文开头约10字\", \"issueCategory\": \"typo\", \"suggestedText\": \"仅修正错别字或病句后的整段文本\", \"reason\": \"指出具体错字/病句位置及修正依据\", \"findings\": [\"错别字：原词 → 正确词\"], \"commentOnly\": false}]}" : "{\"suggestions\": [{\"paragraphId\": \"P1\", \"originalExcerpt\": \"原文开头约10字\", \"suggestedText\": \"修改后的整段文本（若仅提核实批注则与原文保持一致）\", \"reason\": \"简明修改或核实说明\", \"findings\": [\"要点1\"], \"commentOnly\": false}]}"
 	].join("\n");
 	const batches = splitParagraphBatches(targets, 15, 3500);
-	const byIndex = new Map(params.paragraphs.map((p) => [p.index, p]));
 	const batchOutputs = new Array(batches.length);
 	let lastProvider = "";
 	let lastModel = "";
@@ -2479,7 +2753,7 @@ async function runDocumentAiOptimizeWithInvoker(invokeLlm, params) {
 			const prevContext = idx > 0 ? batches[idx - 1][batches[idx - 1].length - 1] : void 0;
 			const res = await invokeLlm({
 				system,
-				user: (prevContext ? `（文档第 ${idx + 1}/${batches.length} 批；紧接上文：${prevContext.text.slice(0, 60)}）\n` : `（文档第 ${idx + 1}/${batches.length} 批）\n`) + batch.map((p) => `[#${p.index}][${p.role}] ${p.text}`).join("\n"),
+				user: (prevContext ? `（文档第 ${idx + 1}/${batches.length} 批；紧接上文参考，勿对上文生成建议：${prevContext.text.slice(0, 60)}）\n` : `（文档第 ${idx + 1}/${batches.length} 批）\n`) + batch.map((p, localIdx) => `[P${localIdx + 1}][${p.role}] ${p.text}`).join("\n"),
 				maxTokens: 4096,
 				signal: params.signal
 			});
@@ -2492,26 +2766,40 @@ async function runDocumentAiOptimizeWithInvoker(invokeLlm, params) {
 	};
 	await Promise.all(Array.from({ length: concurrency }, () => runWorker()));
 	const suggestions = [];
+	const bestByParaIndex = /* @__PURE__ */ new Map();
 	let seq = 1;
-	for (const rawItems of batchOutputs) for (const item of rawItems ?? []) {
-		if (typeof item.paragraphIndex !== "number") continue;
-		const para = byIndex.get(item.paragraphIndex);
-		if (!para) continue;
-		const suggestedText = typeof item.suggestedText === "string" && item.suggestedText.trim() !== "" ? item.suggestedText : para.text;
-		const commentOnly = item.commentOnly === true || suggestedText === para.text;
-		const reason = typeof item.reason === "string" && item.reason.trim() !== "" ? item.reason.trim() : "AI 优化建议";
-		const findings = Array.isArray(item.findings) ? item.findings.filter((x) => typeof x === "string" && x.trim() !== "") : void 0;
-		suggestions.push({
-			id: `sug-${seq++}`,
-			paragraphIndex: para.index,
-			originalText: para.text,
-			suggestedText,
-			mode: params.mode,
-			reason,
-			findings,
-			commentOnly
-		});
+	for (let bIdx = 0; bIdx < batches.length; bIdx++) {
+		const batch = batches[bIdx];
+		const rawItems = batchOutputs[bIdx] ?? [];
+		for (const item of rawItems) {
+			const resolved = resolveItemParagraphInBatch(batch, item);
+			if (!resolved) continue;
+			const { para, score } = resolved;
+			const suggestedText = typeof item.suggestedText === "string" && item.suggestedText.trim() !== "" ? item.suggestedText : para.text;
+			const commentOnly = item.commentOnly === true || suggestedText === para.text;
+			const reason = typeof item.reason === "string" && item.reason.trim() !== "" ? item.reason.trim() : "AI 优化建议";
+			const findings = Array.isArray(item.findings) ? item.findings.filter((x) => typeof x === "string" && x.trim() !== "") : void 0;
+			const rawCat = typeof item.issueCategory === "string" ? item.issueCategory.trim() : "";
+			const issueCategory = rawCat === "typo" || rawCat === "grammar" || rawCat === "punctuation" || rawCat === "duplication" ? rawCat : params.mode === "typo" ? "typo" : void 0;
+			const suggestion = {
+				id: `sug-${seq++}`,
+				paragraphIndex: para.index,
+				originalText: para.text,
+				suggestedText: commentOnly ? para.text : suggestedText,
+				mode: params.mode,
+				issueCategory,
+				reason,
+				findings,
+				commentOnly
+			};
+			const prev = bestByParaIndex.get(para.index);
+			if (!prev || score > prev.score) bestByParaIndex.set(para.index, {
+				suggestion,
+				score
+			});
+		}
 	}
+	for (const entry of [...bestByParaIndex.values()].sort((a, b) => a.suggestion.paragraphIndex - b.suggestion.paragraphIndex)) suggestions.push(entry.suggestion);
 	return {
 		suggestions,
 		provider: lastProvider,

@@ -13,7 +13,7 @@ export const GBT9704_TEMPLATE: FormatTemplate = {
   id: 'gbt9704',
   name: '党政公文 (GB/T 9704)',
   badge: '国标内置',
-  description: 'A4 版心（上37/下35/左28/右26mm、22行×28字），2号小标宋标题，3号仿宋正文固定行距28磅，规范四级公文标题序数与一字线页码。',
+  description: 'A4 版心（上37/下35/左28/右26mm、22行×28字），2号小标宋标题，3号仿宋正文固定行距28磅，四级公文标题序数与宋体四号双面奇偶页码。',
   builtin: true,
   category: 'govdoc',
   page: {
@@ -27,6 +27,9 @@ export const GBT9704_TEMPLATE: FormatTemplate = {
     gridLinesPerPage: 22,
     gridCharsPerLine: 28,
     pageNumberStyle: 'gbt',
+    pageNumberDuplex: true,
+    pageNumberFont: '宋体',
+    pageNumberSizePt: 14,
   },
   body: {
     zhFont: '仿宋_GB2312',
@@ -151,6 +154,9 @@ export const ACADEMIC_TEMPLATE: FormatTemplate = {
     gridLinesPerPage: 38,
     gridCharsPerLine: 38,
     pageNumberStyle: 'center',
+    pageNumberDuplex: false,
+    pageNumberFont: '宋体',
+    pageNumberSizePt: 10.5,
   },
   body: {
     zhFont: '宋体',
@@ -268,6 +274,9 @@ export const BUSINESS_TEMPLATE: FormatTemplate = {
     gridLinesPerPage: 36,
     gridCharsPerLine: 40,
     pageNumberStyle: 'center',
+    pageNumberDuplex: false,
+    pageNumberFont: '宋体',
+    pageNumberSizePt: 10.5,
   },
   body: {
     zhFont: '微软雅黑',

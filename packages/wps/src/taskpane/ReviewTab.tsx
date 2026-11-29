@@ -26,6 +26,7 @@ export function ReviewTab(props: {
   const [activeId, setActiveId] = useState<string | null>(null)
   const [expandedDiffIds, setExpandedDiffIds] = useState<Record<string, boolean>>({})
   const [appliedIds, setAppliedIds] = useState<Record<string, string>>({})
+  const [editedTexts, setEditedTexts] = useState<Record<string, string>>({})
   const abortRef = useRef<AbortController | null>(null)
 
   const runFullReview = useCallback(async (overrideMode?: OptimizeMode) => {
@@ -58,6 +59,15 @@ export function ReviewTab(props: {
         onProgress: (done, total) => setProgress({ done, total }),
       })
       setSuggestions(res.suggestions)
+      setEditedTexts({})
+      if (res.suggestions.length > 0) {
+        const first = res.suggestions[0]!
+        setActiveId(first.id)
+        setExpandedDiffIds({ [first.id]: true })
+      } else {
+        setActiveId(null)
+        setExpandedDiffIds({})
+      }
       props.onNotify(
         'success',
         `全篇审阅完成：共分析 ${res.analyzedParagraphs} 段（${res.batchCount} 批），生成 ${res.suggestions.length} 条建议`,
@@ -77,13 +87,15 @@ export function ReviewTab(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.triggerReview?.seq])
 
+  const getSuggested = (sug: ParagraphSuggestion): string => editedTexts[sug.id] ?? sug.suggestedText
+
   const applySuggestion = (sug: ParagraphSuggestion, action: 'track-changes' | 'comment-only' | 'replace') => {
     try {
       const res = props.bridge.applyEdit({
         target: 'paragraph',
         paragraphIndex: sug.paragraphIndex,
         originalText: sug.originalText,
-        suggestedText: sug.suggestedText,
+        suggestedText: getSuggested(sug),
         reason: sug.reason,
         action: sug.commentOnly && action === 'track-changes' ? 'comment-only' : action,
         authorName: props.settings.authorName,
@@ -110,7 +122,7 @@ export function ReviewTab(props: {
           target: 'paragraph',
           paragraphIndex: s.paragraphIndex,
           originalText: s.originalText,
-          suggestedText: s.suggestedText,
+          suggestedText: getSuggested(s),
           reason: s.reason,
           action: s.commentOnly ? 'comment-only' : 'track-changes',
           authorName: props.settings.authorName,
@@ -135,6 +147,15 @@ export function ReviewTab(props: {
 
   const dismissSuggestion = (id: string) => {
     setSuggestions(prev => prev.filter(s => s.id !== id))
+  }
+
+  const allExpanded = suggestions.length > 0 && suggestions.every(s => expandedDiffIds[s.id])
+  const toggleExpandAll = () => {
+    if (allExpanded) {
+      setExpandedDiffIds({})
+    } else {
+      setExpandedDiffIds(Object.fromEntries(suggestions.map(s => [s.id, true])))
+    }
   }
 
   const pct = progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0
@@ -207,14 +228,19 @@ export function ReviewTab(props: {
           <span className="wps-muted">
             共 {suggestions.length} 条建议 · 待处理 {pendingCount} 条
           </span>
-          <button
-            type="button"
-            className="wps-btn success sm"
-            disabled={pendingCount === 0}
-            onClick={applyAllPending}
-          >
-            全部写入 WPS 修订
-          </button>
+          <div className="wps-row">
+            <button type="button" className="wps-btn sm" onClick={toggleExpandAll}>
+              {allExpanded ? '全部收起' : '全部并排预览'}
+            </button>
+            <button
+              type="button"
+              className="wps-btn success sm"
+              disabled={pendingCount === 0}
+              onClick={applyAllPending}
+            >
+              全部写入修订
+            </button>
+          </div>
         </div>
       )}
 
@@ -233,6 +259,7 @@ export function ReviewTab(props: {
             className={`wps-card interactive ${activeId === sug.id ? 'is-active' : ''}`}
             onClick={() => {
               setActiveId(sug.id)
+              setExpandedDiffIds(prev => ({ ...prev, [sug.id]: true }))
               props.bridge.navigateToParagraph(sug.paragraphIndex)
             }}
           >
@@ -252,11 +279,11 @@ export function ReviewTab(props: {
                     toggleDiff(sug.id)
                   }}
                 >
-                  {expanded ? '收起 ▴' : '对比 ▾'}
+                  {expanded ? '收起 ▴' : '并排对比 ▾'}
                 </button>
               </div>
             </div>
-            <div style={{ fontSize: '12px', color: '#334155' }}>{sug.reason}</div>
+            <div className="wps-reason-text">{sug.reason}</div>
             {sug.findings && sug.findings.length > 0 && (
               <ul className="wps-findings">
                 {sug.findings.map((f, i) => (
@@ -265,7 +292,15 @@ export function ReviewTab(props: {
               </ul>
             )}
             {expanded && (
-              <DiffPreview original={sug.originalText} suggested={sug.suggestedText} />
+              <DiffPreview
+                original={sug.originalText}
+                suggested={getSuggested(sug)}
+                onSuggestedChange={
+                  sug.commentOnly
+                    ? undefined
+                    : next => setEditedTexts(prev => ({ ...prev, [sug.id]: next }))
+                }
+              />
             )}
             <div className="wps-row" onClick={e => e.stopPropagation()}>
               {!sug.commentOnly && (

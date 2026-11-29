@@ -13,10 +13,11 @@ Get-ChildItem -Path $AddonsRoot -Directory -Filter "${AddinName}_*" -ErrorAction
 
 if (Test-Path $PublishPath) {
   [xml]$xml = Get-Content -Path $PublishPath -Raw -Encoding UTF8
-  if ($xml.jsplugins) {
-    $nodes = @($xml.jsplugins.SelectNodes("jsplugin[@name='$AddinName'] | jspluginonline[@name='$AddinName']"))
+  $root = $xml.SelectSingleNode('/jsplugins')
+  if ($root) {
+    $nodes = @($root.SelectNodes("jsplugin[@name='$AddinName'] | jspluginonline[@name='$AddinName']"))
     foreach ($n in $nodes) {
-      [void]$xml.jsplugins.RemoveChild($n)
+      [void]$root.RemoveChild($n)
     }
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($PublishPath, $xml.OuterXml, $utf8NoBom)

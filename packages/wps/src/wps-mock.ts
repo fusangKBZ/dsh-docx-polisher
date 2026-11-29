@@ -173,6 +173,7 @@ export class MockWpsDocumentBridge implements WpsDocumentBridge {
     return {
       text,
       paragraphIndex: this.selectedParagraphIndex,
+      selectedParagraphs: para ? [{ index: this.selectedParagraphIndex, text: para.text }] : [],
       contextBefore: this.paragraphs[this.selectedParagraphIndex - 1]?.text ?? '',
       contextAfter: this.paragraphs[this.selectedParagraphIndex + 1]?.text ?? '',
     }
@@ -283,7 +284,13 @@ export class MockWpsDocumentBridge implements WpsDocumentBridge {
     }
 
     if (allow('page-number') && template.page.pageNumberStyle !== 'none') {
+      const isGbt = template.page.pageNumberStyle === 'gbt'
       this.page.hasFooterPageNumber = true
+      this.page.pageNumberDuplex = template.page.pageNumberDuplex ?? isGbt
+      this.page.pageNumberFont = template.page.pageNumberFont ?? (isGbt ? '宋体' : template.body.enFont)
+      this.page.pageNumberSizePt = template.page.pageNumberSizePt ?? (isGbt ? 14 : 10.5)
+      this.page.pageNumberDuplicate = false
+      this.page.pageNumberCount = 1
       footerInserted = true
     }
 

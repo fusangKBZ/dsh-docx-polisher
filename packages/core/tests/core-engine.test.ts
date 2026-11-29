@@ -172,4 +172,102 @@ describe('@docx-polisher/core host-agnostic engines', () => {
     const afterDel = await reg.list()
     expect(afterDel.activeTemplateId).toBe('gbt9704')
   })
+
+  it('prevents blank-line hits and auto-realigns shifted LLM paragraph indices within a batch', async () => {
+    const mk = (index: number, text: string, role: ParsedParagraph['role'] = 'body'): ParsedParagraph => ({
+      index,
+      text,
+      originalText: text,
+      revisedText: text,
+      segments: [{ kind: 'normal', text }],
+      role,
+    })
+
+    const paragraphs: ParsedParagraph[] = [
+      mk(0, '关于部分创新平台的下一步工作设想', 'title'),
+      mk(1, '近年来，我市高度重视高水平研究机构的培育建设，为全市产业高质量发展提供了有力的科技支撑。'),
+      mk(2, '', 'blank'),
+      mk(3, '目前，市科技局主管共建的研究院现存8家，其中两家实现自我造血、能自负盈亏，余下6家实施一院一策管理。'),
+      mk(4, '一、研究院总体情况', 'heading1'),
+      mk(5, '经市政府常务会议审议同意，2022年2月25日由市科技局与中国发明协会签订协议，并将莞韶城4号楼提供给中发院作为办公场地。'),
+      mk(6, '2020年11月29日，市政府与武汉理工大学签署共建协议。对办公场地实行五年免租。'),
+      mk(7, '经市政府常务会议审议同意，由市科技局与江苏集萃研究院签订协议，提供莞韶城内不少于2000平方米办公场地。'),
+    ]
+
+    let capturedUserPrompt = ''
+    const res = await runDocumentAiOptimizeWithInvoker(
+      async req => {
+        capturedUserPrompt = req.user
+        return {
+          provider: 'mock',
+          model: 'mock-llm',
+          text: JSON.stringify({
+            suggestions: [
+              // 1. Clean P2 match -> real index 1
+              {
+                paragraphId: 'P2',
+                originalExcerpt: '近年来，我市高度重视',
+                suggestedText: '近年来，我市高度重视高水平研究机构的培育建设，为全市产业高质量发展提供了有力科技支撑。',
+                reason: '删去“提供了有力的科技支撑”中多余的“的”字',
+                commentOnly: false,
+              },
+              // 2. Legacy shifted index=2 (blank line!) whose content clearly belongs to real index 3
+              {
+                paragraphIndex: 2,
+                suggestedText: '目前，市科技局主管共建的研究院现存8家，其中两家实现自我造血、自负盈亏，其余6家实施“一院一策”管理。',
+                reason: '将“能自负盈亏”改为“自负盈亏”，“余下”改为“其余”',
+                commentOnly: false,
+              },
+              // 3. Off-by-one wrong P5 pointing to 中发院, while text & reason clearly belong to index 7 (江苏集萃)
+              {
+                paragraphId: 'P5',
+                suggestedText: '经市政府常务会议审议同意，由市科技局与江苏集萃研究院签订协议，提供莞韶城内不少于2000平方米的办公场地。',
+                reason: '“提供莞韶城内不少于2000平方米办公场地”宜补“的”字',
+                commentOnly: false,
+              },
+              // 4. commentOnly with wrong P4 (heading) whose quoted term "中发院" clearly belongs to index 5
+              {
+                paragraphId: 'P4',
+                suggestedText: '',
+                reason: '“中发院”为简称，首次出现宜使用全称',
+                findings: ['简称“中发院”首次出现建议核实是否已在前文定义'],
+                commentOnly: true,
+              },
+              // 5. Completely unrelated hallucinated paragraph -> must be rejected
+              {
+                paragraphId: 'P6',
+                suggestedText: '这是一段完全来自其他无关文档的幻觉正文内容，与本批次任何段落都毫无关系且长度超过二十个字。',
+                reason: '无关修改',
+                commentOnly: false,
+              },
+            ],
+          }),
+        }
+      },
+      {
+        paragraphs,
+        template: GBT9704_TEMPLATE,
+        mode: 'polish',
+      },
+    )
+
+    // Prompt uses contiguous batch-local IDs P1..P7 (blank line excluded)
+    expect(capturedUserPrompt).toContain('[P1][title]')
+    expect(capturedUserPrompt).toContain('[P7][body]')
+    expect(capturedUserPrompt).not.toContain('[#')
+
+    // All 4 valid suggestions land on their EXACT true paragraph indices; hallucinated #5 is dropped
+    const byIdx = new Map(res.suggestions.map(s => [s.paragraphIndex, s]))
+    expect(res.suggestions).toHaveLength(4)
+    expect(byIdx.has(2)).toBe(false) // blank line never matched
+    expect(byIdx.has(6)).toBe(false) // hallucination dropped
+
+    expect(byIdx.get(1)?.originalText).toContain('提供了有力的科技支撑')
+    expect(byIdx.get(3)?.originalText).toContain('能自负盈亏')
+    expect(byIdx.get(5)?.originalText).toContain('中发院')
+    expect(byIdx.get(5)?.commentOnly).toBe(true)
+    expect(byIdx.get(5)?.suggestedText).toBe(paragraphs[5]!.text)
+    expect(byIdx.get(7)?.originalText).toContain('江苏集萃')
+    expect(byIdx.get(7)?.suggestedText).toContain('不少于2000平方米的办公场地')
+  })
 })

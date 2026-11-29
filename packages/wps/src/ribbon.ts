@@ -57,7 +57,7 @@ function openOrShowTaskPane(toggleIfVisible: boolean, hashQuery?: string): void 
     try {
       // 2 = msoCTPDockPositionRight
       pane.DockPosition = 2
-      pane.Width = 400
+      pane.Width = 500
     } catch {
       // ignore on builds with fixed dock position
     }
@@ -81,6 +81,14 @@ function OnAction(control?: RibbonControl): boolean {
   switch (id) {
     case 'btnOpenPane':
       openOrShowTaskPane(true)
+      break
+    case 'btnTypoCheck':
+      dispatchCommand({ tab: 'typo', action: 'typo-check', mode: 'typo' })
+      openOrShowTaskPane(false, 'tab=typo')
+      break
+    case 'btnTitlePolish':
+      dispatchCommand({ tab: 'title-polish', action: 'title-polish' })
+      openOrShowTaskPane(false, 'tab=title-polish')
       break
     case 'btnPolish':
       dispatchCommand({ tab: 'selection', action: 'selection-ai', mode: 'polish' })
@@ -123,9 +131,30 @@ function GetEnabled(): boolean {
 
 function GetImage(control?: RibbonControl): string {
   const id = control?.Id ?? ''
-  if (id === 'btnInspect' || id === 'btnQuickFix') return 'icons/format.svg'
-  if (id === 'btnSettings') return 'icons/settings.svg'
-  return 'icons/polish.svg'
+  switch (id) {
+    case 'btnOpenPane':
+      return 'icons/pane.svg'
+    case 'btnTypoCheck':
+      return 'icons/typo.svg'
+    case 'btnTitlePolish':
+      return 'icons/title-polish.svg'
+    case 'btnPolish':
+      return 'icons/polish.svg'
+    case 'btnProofread':
+      return 'icons/proofread.svg'
+    case 'btnVerify':
+      return 'icons/verify.svg'
+    case 'btnFullReview':
+      return 'icons/review.svg'
+    case 'btnInspect':
+      return 'icons/inspect.svg'
+    case 'btnQuickFix':
+      return 'icons/format.svg'
+    case 'btnSettings':
+      return 'icons/settings.svg'
+    default:
+      return 'icons/pane.svg'
+  }
 }
 
 // Expose global Ribbon callbacks required by WPS ribbon.xml

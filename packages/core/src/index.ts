@@ -29,6 +29,15 @@ export {
   MANUAL_INDENT_RE,
   normalizeParagraphTextForTemplate,
 } from './inspect/snapshot-inspector.ts'
+export {
+  checkBasicTextIssues,
+  type BasicTextCheckResult,
+} from './inspect/basic-text-checker.ts'
+export {
+  computeMinimalDiffHunks,
+  type MinimalDiffHunk,
+} from './inspect/minimal-diff.ts'
+export { extractNumberedTitles } from './inspect/heading-hierarchy.ts'
 
 // OOXML engine
 export {
@@ -67,12 +76,15 @@ export {
   locateSelectionParagraph,
   runDocumentAiOptimizeWithInvoker,
   runSelectionAiWithInvoker,
+  runTitlePolishWithInvoker,
   splitParagraphBatches,
   styleGuideForTemplate,
   type DocumentAiOptimizeEngineParams,
   type DocumentAiOptimizeResult,
   type RawSuggestionItem,
   type SelectionAiEngineParams,
+  type TitlePolishEngineParams,
+  type TitlePolishEngineResult,
 } from './ai/engine.ts'
 export {
   createOpenAiLlmInvoker,

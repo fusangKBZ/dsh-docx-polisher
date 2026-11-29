@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ADDIN_NAME="${ADDIN_NAME:-docx-polisher}"
-VERSION="${VERSION:-0.4.0}"
+VERSION="${VERSION:-0.4.1}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 if [[ -f "${SCRIPT_DIR}/../ribbon.xml" ]]; then

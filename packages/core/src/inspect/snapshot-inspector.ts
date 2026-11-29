@@ -303,18 +303,65 @@ export function inspectDocumentSnapshot(
     })
   }
 
-  if (template.page.pageNumberStyle !== 'none' && !page.hasFooterPageNumber) {
-    addDiag({
-      category: 'page-number',
-      severity: 'warning',
-      ruleCode: 'PAGE_NUMBER_MISSING',
-      title: '缺少规范页脚页码',
-      message: template.page.pageNumberStyle === 'gbt'
-        ? '未检测到页脚页码（GB/T 9704 要求 4 号半角宋体阿拉伯数字，左右加一字线 — 1 —）。'
-        : '未检测到文档页脚页码。',
-      suggestion: '自动插入规范页脚页码域。',
-      autoFixable: true,
-    })
+  if (template.page.pageNumberStyle !== 'none') {
+    const isGbt = template.page.pageNumberStyle === 'gbt'
+    const expectedDuplex = template.page.pageNumberDuplex ?? isGbt
+    const expectedFont = template.page.pageNumberFont ?? (isGbt ? '宋体' : undefined)
+    const expectedSize = template.page.pageNumberSizePt ?? (isGbt ? 14 : undefined)
+
+    if (!page.hasFooterPageNumber) {
+      addDiag({
+        category: 'page-number',
+        severity: 'warning',
+        ruleCode: 'PAGE_NUMBER_MISSING',
+        title: '缺少规范页脚页码',
+        message: isGbt
+          ? `未检测到页脚页码（规范要求 ${expectedFont ?? '宋体'} ${expectedSize ?? 14}pt 四号字，${expectedDuplex ? '双面打印奇右偶左空一字，' : ''}左右加一字线 — 1 —）。`
+          : '未检测到文档页脚页码。',
+        suggestion: '一键排版自动生成规范页脚页码域。',
+        autoFixable: true,
+      })
+    } else {
+      if (page.pageNumberDuplicate) {
+        addDiag({
+          category: 'page-number',
+          severity: 'error',
+          ruleCode: 'PAGE_NUMBER_DUPLICATE',
+          title: '页脚存在重复页码',
+          message: `检测到页脚包含多处页码对象（共 ${page.pageNumberCount ?? 2} 处），可能导致页码重叠或错位。`,
+          suggestion: '一键排版会自动清理旧页码与浮动页码框，再重新写入唯一规范页码。',
+          autoFixable: true,
+        })
+      }
+      const badFont = Boolean(expectedFont && page.pageNumberFont && !fontsMatch(page.pageNumberFont, expectedFont))
+      const badSize = Boolean(
+        expectedSize !== undefined &&
+        page.pageNumberSizePt !== undefined &&
+        Math.abs(page.pageNumberSizePt - expectedSize) > 0.5,
+      )
+      if (badFont || badSize) {
+        addDiag({
+          category: 'page-number',
+          severity: 'warning',
+          ruleCode: 'PAGE_NUMBER_FORMAT',
+          title: '页码字体或字号不规范',
+          message: `当前页码为「${page.pageNumberFont ?? '默认'} ${page.pageNumberSizePt ?? '默认'}pt」，规范要求「${expectedFont ?? '宋体'} ${expectedSize ?? 14}pt（四号）」。`,
+          suggestion: `统一将页码字体设为${expectedFont ?? '宋体'}、字号设为 ${expectedSize ?? 14}pt。`,
+          autoFixable: true,
+        })
+      }
+      if (expectedDuplex && page.pageNumberDuplex === false) {
+        addDiag({
+          category: 'page-number',
+          severity: 'warning',
+          ruleCode: 'PAGE_NUMBER_DUPLEX',
+          title: '页码未开启双面打印（奇偶页不同）',
+          message: '公文规范要求双面打印版式：奇数页页码居右空一字，偶数页页码居左空一字。',
+          suggestion: '一键排版将自动开启奇偶页不同并设置双面页码版式。',
+          autoFixable: true,
+        })
+      }
+    }
   }
 
   // 2. Paragraph-by-paragraph checks

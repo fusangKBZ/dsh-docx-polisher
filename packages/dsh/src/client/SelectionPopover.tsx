@@ -40,6 +40,7 @@ const MODE_LABELS: Record<OptimizeMode, string> = {
   polish: 'AI 润色',
   verify: '核实查验',
   proofread: '错别字校稿',
+  typo: '错字语法核查',
   custom: '自定义优化',
 }
 

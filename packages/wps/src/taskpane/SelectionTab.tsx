@@ -12,6 +12,7 @@ import { DiffPreview } from './DiffPreview.tsx'
 
 const MODE_LABELS: Array<{ id: OptimizeMode; label: string }> = [
   { id: 'polish', label: '润色' },
+  { id: 'typo', label: '错字语法' },
   { id: 'proofread', label: '校稿' },
   { id: 'verify', label: '核实' },
   { id: 'custom', label: '自定义' },
@@ -33,6 +34,7 @@ export function SelectionTab(props: {
   const [customInstruction, setCustomInstruction] = useState('')
   const [loading, setLoading] = useState(false)
   const [result, setResult] = useState<SelectionAiResponse | null>(null)
+  const [editedSuggested, setEditedSuggested] = useState('')
 
   const syncSelection = useCallback(() => {
     try {
@@ -97,6 +99,7 @@ export function SelectionTab(props: {
         customInstruction: activeMode === 'custom' ? customInstruction : undefined,
       })
       setResult(res)
+      setEditedSuggested(res.suggestedText)
       props.onNotify('success', `已完成「${MODE_LABELS.find(m => m.id === activeMode)?.label ?? activeMode}」分析`)
     } catch (err) {
       props.onNotify('error', err instanceof Error ? err.message : String(err))
@@ -114,13 +117,14 @@ export function SelectionTab(props: {
 
   const applyAction = (action: 'track-changes' | 'comment-only' | 'replace') => {
     if (!result) return
+    const nextText = editedSuggested || result.suggestedText
     try {
       const out = props.bridge.applyEdit({
         target: 'paragraph',
         paragraphIndex: result.paragraphIndex,
         targetSpan: result.matchedSpan,
         originalText: result.originalParagraph,
-        suggestedText: result.suggestedText,
+        suggestedText: nextText,
         reason: result.reason,
         action,
         authorName: props.settings.authorName,
@@ -138,7 +142,7 @@ export function SelectionTab(props: {
   const copySuggested = async () => {
     if (!result) return
     try {
-      await navigator.clipboard.writeText(result.suggestedText)
+      await navigator.clipboard.writeText(editedSuggested || result.suggestedText)
       props.onNotify('success', '已复制修改建议到剪贴板')
     } catch {
       props.onNotify('error', '当前 WebView 限制了剪贴板访问，请手动复制文本')
@@ -160,7 +164,7 @@ export function SelectionTab(props: {
           onChange={e => setSelectedText(e.target.value)}
           placeholder="在 WPS 正文中划选任意字句后自动同步，或点击「读取选区」"
         />
-        <div className="wps-pill-group">
+        <div className="wps-pill-group cols-5">
           {MODE_LABELS.map(item => (
             <button
               key={item.id}
@@ -202,7 +206,11 @@ export function SelectionTab(props: {
               定位原文
             </button>
           </div>
-          <DiffPreview original={result.matchedSpan} suggested={result.suggestedText} />
+          <DiffPreview
+            original={result.matchedSpan}
+            suggested={editedSuggested || result.suggestedText}
+            onSuggestedChange={setEditedSuggested}
+          />
           <div style={{ fontSize: '12px', color: '#334155' }}>
             <strong>审校意见：</strong>
             {result.reason}
