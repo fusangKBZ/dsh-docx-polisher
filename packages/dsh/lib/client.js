@@ -7258,6 +7258,8 @@ function createDocxPolisherApi(sidebar) {
 //#region src/client/SelectionPopover.tsx
 const MODE_LABELS = {
 	polish: "AI 润色",
+	rewrite: "深度重写",
+	expand: "丰富扩写",
 	verify: "核实查验",
 	proofread: "错别字校稿",
 	typo: "错字语法核查",
@@ -7318,7 +7320,7 @@ function SelectionPopover(props) {
 		loadingMode
 	]);
 	const vw = typeof window !== "undefined" ? window.innerWidth : 1200;
-	const barLeft = Math.max(12, Math.min(selection.rect.left, vw - 470));
+	const barLeft = Math.max(12, Math.min(selection.rect.left, vw - 620));
 	const barTop = Math.max(10, selection.rect.top > 56 ? selection.rect.top - 46 : selection.rect.bottom + 8);
 	const handleHeaderMouseDown = (e) => {
 		if (e.target.closest("button")) return;
@@ -7344,7 +7346,7 @@ function SelectionPopover(props) {
 				paragraphIndex: selection.paragraphIndex,
 				contextBefore: selection.contextBefore,
 				contextAfter: selection.contextAfter,
-				customInstruction: mode === "custom" ? customInput : void 0
+				customInstruction: mode === "custom" || mode === "rewrite" || mode === "expand" ? customInput.trim() || void 0 : void 0
 			}));
 		} catch (err) {
 			setError(err instanceof Error ? err.message : String(err));
@@ -7419,7 +7421,19 @@ function SelectionPopover(props) {
 					className: `dp-btn ${loadingMode === "polish" || result?.mode === "polish" ? "dp-btn-primary" : ""}`,
 					disabled: loadingMode !== null,
 					onClick: () => void runAi("polish"),
-					children: loadingMode === "polish" ? "润色中…" : "✨ AI 润色"
+					children: loadingMode === "polish" ? "润色中…" : "✨ 润色"
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+					className: `dp-btn ${loadingMode === "rewrite" || result?.mode === "rewrite" ? "dp-btn-primary" : ""}`,
+					disabled: loadingMode !== null,
+					onClick: () => void runAi("rewrite"),
+					children: loadingMode === "rewrite" ? "重写中…" : "🔄 重写"
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+					className: `dp-btn ${loadingMode === "expand" || result?.mode === "expand" ? "dp-btn-primary" : ""}`,
+					disabled: loadingMode !== null,
+					onClick: () => void runAi("expand"),
+					children: loadingMode === "expand" ? "扩写中…" : "➕ 扩写"
 				}),
 				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 					className: `dp-btn ${loadingMode === "verify" || result?.mode === "verify" ? "dp-btn-primary" : ""}`,
@@ -7436,10 +7450,10 @@ function SelectionPopover(props) {
 				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
 					className: "dp-input",
 					style: {
-						width: 145,
+						width: 150,
 						padding: "3px 7px"
 					},
-					placeholder: "输入自定义指令回车…",
+					placeholder: "可选方向 / 自定义回车…",
 					value: customInput,
 					onChange: (e) => setCustomInput(e.target.value),
 					onKeyDown: (e) => {
@@ -10381,7 +10395,7 @@ function Workbench(props) {
 				path: docPath.trim(),
 				templateId: activeTemplateId,
 				mode: aiMode,
-				customInstruction: aiMode === "custom" ? aiCustomPrompt : void 0
+				customInstruction: aiMode === "custom" || aiMode === "rewrite" || aiMode === "expand" ? aiCustomPrompt.trim() || void 0 : void 0
 			});
 			setSuggestions(res.suggestions);
 			setSelectedSugIds(new Set(res.suggestions.map((s) => s.id)));
@@ -10745,6 +10759,16 @@ function Workbench(props) {
 											children: "✨ 公文润色"
 										}),
 										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+											className: aiMode === "rewrite" ? "active" : "",
+											onClick: () => setAiMode("rewrite"),
+											children: "🔄 深度重写"
+										}),
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+											className: aiMode === "expand" ? "active" : "",
+											onClick: () => setAiMode("expand"),
+											children: "➕ 丰富扩写"
+										}),
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 											className: aiMode === "verify" ? "active" : "",
 											onClick: () => setAiMode("verify"),
 											children: "🔍 核实查验"
@@ -10767,9 +10791,9 @@ function Workbench(props) {
 									children: busy ? "AI 分析中…" : "开始整篇分析"
 								})]
 							}),
-							aiMode === "custom" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+							(aiMode === "custom" || aiMode === "rewrite" || aiMode === "expand") && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
 								className: "dp-input",
-								placeholder: "输入整篇优化指令（例如：精简冗余表达、统一称谓口径）…",
+								placeholder: aiMode === "rewrite" ? "可选：输入重写方向（例如：改写成领导讲话口吻、强化问题导向）…" : aiMode === "expand" ? "可选：输入扩写重点（例如：着重补充落地举措与保障机制，约 1.5–2 倍篇幅）…" : "输入整篇优化指令（例如：精简冗余表达、统一称谓口径）…",
 								value: aiCustomPrompt,
 								onChange: (e) => setAiCustomPrompt(e.target.value)
 							})

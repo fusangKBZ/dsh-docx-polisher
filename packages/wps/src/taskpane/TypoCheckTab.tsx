@@ -335,7 +335,11 @@ export function TypoCheckTab(props: {
             onClick={() => {
               setActiveId(item.id)
               setExpandedIds(prev => ({ ...prev, [item.id]: true }))
-              props.bridge.navigateToParagraph(item.paragraphIndex)
+              try {
+                props.bridge.navigateToParagraph(item.paragraphIndex, item.targetSpan || item.originalText)
+              } catch (err) {
+                props.onNotify('error', err instanceof Error ? err.message : String(err))
+              }
             }}
           >
             <div className="wps-row between">
@@ -346,6 +350,21 @@ export function TypoCheckTab(props: {
               </div>
               <div className="wps-row">
                 {appliedLabel && <span className="wps-badge live">{appliedLabel}</span>}
+                <button
+                  type="button"
+                  className="wps-btn sm"
+                  onClick={e => {
+                    e.stopPropagation()
+                    setActiveId(item.id)
+                    try {
+                      props.bridge.navigateToParagraph(item.paragraphIndex, item.targetSpan || item.originalText)
+                    } catch (err) {
+                      props.onNotify('error', err instanceof Error ? err.message : String(err))
+                    }
+                  }}
+                >
+                  定位
+                </button>
                 <button
                   type="button"
                   className="wps-btn sm"

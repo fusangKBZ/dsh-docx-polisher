@@ -24,8 +24,15 @@ export interface WpsDocumentInfo {
 export interface WpsSelectionContext {
   text: string
   paragraphIndex?: number
+  /** Inclusive end paragraph index when selection spans multiple paragraphs (0-based) */
+  endParagraphIndex?: number
   /** All paragraphs spanned by a multi-paragraph selection (0-based indices) */
   selectedParagraphs?: Array<{ index: number; text: string }>
+  /** Raw WPS Selection.Range.Start / End offsets */
+  selectionStart?: number
+  selectionEnd?: number
+  /** Active document fullName/name when the selection was captured */
+  documentFullName?: string
   contextBefore?: string
   contextAfter?: string
 }
@@ -34,6 +41,13 @@ export interface WpsEditRequest {
   /** 'selection' targets active selection; 'paragraph' targets paragraphIndex (+ optional targetSpan) */
   target: 'selection' | 'paragraph'
   paragraphIndex?: number
+  /** Inclusive end paragraph index when applying a multi-paragraph selection edit */
+  endParagraphIndex?: number
+  /** Per-paragraph matched spans for safe reverse-order minimal diff across multiple paragraphs */
+  paragraphMatches?: Array<{ paragraphIndex: number; matchedSpan: string; originalParagraph?: string }>
+  /** Captured WPS Selection.Range offsets for fallback range anchoring */
+  selectionStart?: number
+  selectionEnd?: number
   targetSpan?: string
   originalText?: string
   suggestedText: string
@@ -66,7 +80,7 @@ export interface WpsDocumentBridge {
   getDocumentInfo(): WpsDocumentInfo
   getSelection(): WpsSelectionContext
   readSnapshot(template: FormatTemplate): DocumentSnapshot
-  navigateToParagraph(paragraphIndex: number): void
+  navigateToParagraph(paragraphIndex: number, targetText?: string): void
   applyEdit(req: WpsEditRequest): WpsEditResult
   applyFormatTemplate(template: FormatTemplate, options?: WpsFormatApplyOptions): WpsFormatApplyResult
 }

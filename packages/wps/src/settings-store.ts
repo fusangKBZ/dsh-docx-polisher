@@ -13,6 +13,9 @@ export interface WpsAddinSettings extends OpenAiTransportConfig {
   presetId: string
   authorName: string
   autoSyncSelection: boolean
+  autoCheckUpdates: boolean
+  githubRepo: string
+  githubMirrorPrefix: string
 }
 
 export const DEFAULT_WPS_SETTINGS: WpsAddinSettings = {
@@ -25,6 +28,9 @@ export const DEFAULT_WPS_SETTINGS: WpsAddinSettings = {
   timeoutMs: 90_000,
   authorName: 'WPS公文助手',
   autoSyncSelection: true,
+  autoCheckUpdates: true,
+  githubRepo: 'fusangKBZ/dsh-docx-polisher',
+  githubMirrorPrefix: '',
 }
 
 export interface KeyValueStore {

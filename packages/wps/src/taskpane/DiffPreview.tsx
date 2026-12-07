@@ -31,8 +31,8 @@ export function DiffPreview(props: DiffPreviewProps) {
   const hasDiff = removedChars > 0 || addedChars > 0
 
   return (
-    <div className="wps-diff-wrap" onClick={e => e.stopPropagation()}>
-      <div className="wps-diff-toolbar">
+    <div className="wps-diff-wrap">
+      <div className="wps-diff-toolbar" onClick={e => e.stopPropagation()}>
         <span className="wps-diff-stats">
           {hasDiff ? (
             <>
@@ -131,7 +131,7 @@ export function DiffPreview(props: DiffPreviewProps) {
       )}
 
       {editing && props.onSuggestedChange && (
-        <div className="wps-diff-editor">
+        <div className="wps-diff-editor" onClick={e => e.stopPropagation()}>
           <div className="wps-diff-editor-label">实时修改右栏文本（上方并排预览将同步更新）：</div>
           <textarea
             className="wps-textarea"

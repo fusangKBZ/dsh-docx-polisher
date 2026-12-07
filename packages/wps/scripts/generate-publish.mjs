@@ -8,7 +8,7 @@ const distDir = resolve(pkgDir, 'dist')
 const pkg = JSON.parse(readFileSync(resolve(pkgDir, 'package.json'), 'utf8'))
 
 const addinName = 'docx-polisher'
-const version = pkg.version || '0.4.1'
+const version = pkg.version || '0.4.2'
 const folderName = `${addinName}_${version}`
 
 // 1. Offline local publish.xml template (used by install scripts in %APPDATA%/kingsoft/wps/jsaddons or ~/.local/share/Kingsoft/wps/jsaddons)

@@ -289,7 +289,13 @@ export function TitlePolishTab(props: {
                   key={it.id}
                   className="wps-outline-item"
                   style={{ paddingLeft: `${(it.level - 1) * 12 + 6}px` }}
-                  onClick={() => props.bridge.navigateToParagraph(it.paragraphIndex)}
+                  onClick={() => {
+                    try {
+                      props.bridge.navigateToParagraph(it.paragraphIndex, it.headingSpan)
+                    } catch (err) {
+                      props.onNotify('error', err instanceof Error ? err.message : String(err))
+                    }
+                  }}
                 >
                   <span className={`wps-level-tag l${it.level}`}>L{it.level}</span>
                   <span className="wps-outline-text">{it.headingSpan}</span>
@@ -341,7 +347,11 @@ export function TitlePolishTab(props: {
             onClick={() => {
               setActiveId(s.id)
               setExpandedIds(prev => ({ ...prev, [s.id]: true }))
-              props.bridge.navigateToParagraph(s.paragraphIndex)
+              try {
+                props.bridge.navigateToParagraph(s.paragraphIndex, s.targetSpan || s.originalHeading)
+              } catch (err) {
+                props.onNotify('error', err instanceof Error ? err.message : String(err))
+              }
             }}
           >
             <div className="wps-row between">
@@ -352,6 +362,21 @@ export function TitlePolishTab(props: {
               </div>
               <div className="wps-row">
                 {appliedLabel && <span className="wps-badge live">{appliedLabel}</span>}
+                <button
+                  type="button"
+                  className="wps-btn sm"
+                  onClick={e => {
+                    e.stopPropagation()
+                    setActiveId(s.id)
+                    try {
+                      props.bridge.navigateToParagraph(s.paragraphIndex, s.targetSpan || s.originalHeading)
+                    } catch (err) {
+                      props.onNotify('error', err instanceof Error ? err.message : String(err))
+                    }
+                  }}
+                >
+                  定位
+                </button>
                 <button
                   type="button"
                   className="wps-btn sm"

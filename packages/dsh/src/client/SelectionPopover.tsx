@@ -38,6 +38,8 @@ interface SelectionPopoverProps {
 
 const MODE_LABELS: Record<OptimizeMode, string> = {
   polish: 'AI 润色',
+  rewrite: '深度重写',
+  expand: '丰富扩写',
   verify: '核实查验',
   proofread: '错别字校稿',
   typo: '错字语法核查',
@@ -116,7 +118,7 @@ export function SelectionPopover(props: SelectionPopoverProps): React.ReactEleme
   }, [result, error, loadingMode])
 
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1200
-  const barLeft = Math.max(12, Math.min(selection.rect.left, vw - 470))
+  const barLeft = Math.max(12, Math.min(selection.rect.left, vw - 620))
   const barTop = Math.max(10, selection.rect.top > 56 ? selection.rect.top - 46 : selection.rect.bottom + 8)
 
   const handleHeaderMouseDown = (e: React.MouseEvent): void => {
@@ -145,7 +147,10 @@ export function SelectionPopover(props: SelectionPopoverProps): React.ReactEleme
         paragraphIndex: selection.paragraphIndex,
         contextBefore: selection.contextBefore,
         contextAfter: selection.contextAfter,
-        customInstruction: mode === 'custom' ? customInput : undefined,
+        customInstruction:
+          mode === 'custom' || mode === 'rewrite' || mode === 'expand'
+            ? customInput.trim() || undefined
+            : undefined,
       })
       setResult(res)
     } catch (err) {
@@ -235,7 +240,21 @@ export function SelectionPopover(props: SelectionPopoverProps): React.ReactEleme
           disabled={loadingMode !== null}
           onClick={() => void runAi('polish')}
         >
-          {loadingMode === 'polish' ? '润色中…' : '✨ AI 润色'}
+          {loadingMode === 'polish' ? '润色中…' : '✨ 润色'}
+        </button>
+        <button
+          className={`dp-btn ${loadingMode === 'rewrite' || result?.mode === 'rewrite' ? 'dp-btn-primary' : ''}`}
+          disabled={loadingMode !== null}
+          onClick={() => void runAi('rewrite')}
+        >
+          {loadingMode === 'rewrite' ? '重写中…' : '🔄 重写'}
+        </button>
+        <button
+          className={`dp-btn ${loadingMode === 'expand' || result?.mode === 'expand' ? 'dp-btn-primary' : ''}`}
+          disabled={loadingMode !== null}
+          onClick={() => void runAi('expand')}
+        >
+          {loadingMode === 'expand' ? '扩写中…' : '➕ 扩写'}
         </button>
         <button
           className={`dp-btn ${loadingMode === 'verify' || result?.mode === 'verify' ? 'dp-btn-primary' : ''}`}
@@ -253,8 +272,8 @@ export function SelectionPopover(props: SelectionPopoverProps): React.ReactEleme
         </button>
         <input
           className="dp-input"
-          style={{ width: 145, padding: '3px 7px' }}
-          placeholder="输入自定义指令回车…"
+          style={{ width: 150, padding: '3px 7px' }}
+          placeholder="可选方向 / 自定义回车…"
           value={customInput}
           onChange={e => setCustomInput(e.target.value)}
           onKeyDown={e => {

@@ -11,6 +11,7 @@ import {
   type KeyValueStore,
 } from '../src/settings-store.ts'
 import { MockWpsDocumentBridge } from '../src/wps-mock.ts'
+import { OnAddinLoad } from '../src/ribbon.ts'
 import { RealWpsDocumentBridge, type WpsApplication } from '../src/wps-bridge.ts'
 
 function createMemoryStorage(): KeyValueStore {
@@ -108,10 +109,12 @@ describe('WPS Add-in bridge, settings & offline static build', () => {
     expect(ribbonXml).toContain('docxPolisherTab')
     expect(ribbonXml).toContain('btnTypoCheck')
     expect(ribbonXml).toContain('btnTitlePolish')
+    expect(ribbonXml).toContain('btnRewrite')
+    expect(ribbonXml).toContain('btnExpand')
     // All ribbon buttons share uniform size="large" so no two-row height mismatch occurs
     expect(ribbonXml).not.toContain('size="normal"')
 
-    for (const icon of ['pane.svg', 'typo.svg', 'title-polish.svg', 'polish.svg', 'proofread.svg', 'verify.svg', 'review.svg', 'inspect.svg', 'format.svg', 'settings.svg']) {
+    for (const icon of ['pane.svg', 'typo.svg', 'title-polish.svg', 'polish.svg', 'rewrite.svg', 'expand.svg', 'proofread.svg', 'verify.svg', 'review.svg', 'inspect.svg', 'format.svg', 'settings.svg']) {
       expect(existsSync(resolve(distDir, 'icons', icon))).toBe(true)
     }
 
@@ -457,5 +460,289 @@ describe('WPS Add-in bridge, settings & offline static build', () => {
     bridge.applyFormatTemplate(GBT9704_TEMPLATE, { categories: ['page-number'] })
     expect(primary.getState().fieldCount).toBe(1)
     expect(even.getState().fieldCount).toBe(1)
+  })
+
+  it('sanitizes multi-paragraph WPS selections and writes reverse-order minimal Track Changes per paragraph', () => {
+    const p1Lead = '1. 基线治理。'
+    const p1Body = '每类基线标明维护者、当前版本和生效状态。'
+    const p2Text = '项目入口只给出摘要与权威路径；详细规范按任务加载。'
+    const rawDoc = `${p1Lead}${p1Body}\r${p2Text}\r`
+    const p1FullLen = p1Lead.length + p1Body.length
+    const p2Start = p1FullLen + 1
+
+    const chars = Array.from(rawDoc).map((ch, idx) => ({
+      ch,
+      bold: idx < p1Lead.length ? -1 : 0,
+      deleted: false,
+    }))
+    const comments: Array<{ start: number; end: number; text: string }> = []
+
+    const makeRange = (start: number, end: number) => ({
+      get Start() {
+        return start
+      },
+      get End() {
+        return end
+      },
+      get Text() {
+        return chars.slice(start, end).map(c => c.ch).join('')
+      },
+      set Text(newVal: string) {
+        const inheritBold = chars[start]?.bold ?? (start > 0 ? chars[start - 1]!.bold : 0)
+        for (let i = start; i < end; i++) chars[i]!.deleted = true
+        const inserted = Array.from(newVal).map(ch => ({ ch, bold: inheritBold, deleted: false }))
+        chars.splice(end, 0, ...inserted)
+      },
+      Delete() {
+        for (let i = start; i < end; i++) chars[i]!.deleted = true
+      },
+      Font: {
+        get Bold() {
+          const slice = chars.slice(start, Math.max(start + 1, end))
+          if (slice.length === 0) return 0
+          const first = slice[0]!.bold
+          return slice.every(c => c.bold === first) ? first : 9999999
+        },
+        set Bold(v: number) {
+          for (let i = start; i < end && i < chars.length; i++) chars[i]!.bold = v
+        },
+      },
+      ParagraphFormat: {},
+      Select: () => {},
+    })
+
+    const fakeApp = {
+      ActiveDocument: {
+        Name: 'governance.docx',
+        FullName: 'C:\\docs\\governance.docx',
+        TrackRevisions: false,
+        PageSetup: { PageWidth: 595, PageHeight: 842, TopMargin: 72, BottomMargin: 72, LeftMargin: 72, RightMargin: 72 },
+        Paragraphs: {
+          Count: 2,
+          Item: (i: number) =>
+            i === 1
+              ? { Range: makeRange(0, p1FullLen + 1), Format: {} }
+              : { Range: makeRange(p2Start, rawDoc.length), Format: {} },
+        },
+        Comments: {
+          Count: 0,
+          Item: () => ({}),
+          Add: (r: { Start: number; End: number }, text: string) => {
+            comments.push({ start: r.Start, end: r.End, text })
+          },
+        },
+        Range: (s = 0, e = chars.length) => makeRange(s, e),
+      },
+      Selection: {
+        Text: `${p1Body}\r\x07${p2Text}\r`,
+        Range: { Start: p1Lead.length, End: rawDoc.length - 1, Text: `${p1Body}\r\x07${p2Text}\r` },
+      },
+    } as unknown as WpsApplication
+
+    const bridge = new RealWpsDocumentBridge(() => fakeApp)
+
+    // 1. Selection text normalized (\r\x07 -> \n, trailing \r stripped) with exact paragraph span
+    const sel = bridge.getSelection()
+    expect(sel.text).toBe(`${p1Body}\n${p2Text}`)
+    expect(sel.paragraphIndex).toBe(0)
+    expect(sel.endParagraphIndex).toBe(1)
+    expect(sel.documentFullName).toBe('C:\\docs\\governance.docx')
+
+    // 2. Multi-paragraph applyEdit applies reverse-order minimal diff preserving bold lead-in on paragraph 1
+    const editRes = bridge.applyEdit({
+      target: 'paragraph',
+      paragraphIndex: 0,
+      endParagraphIndex: 1,
+      paragraphMatches: [
+        { paragraphIndex: 0, matchedSpan: p1Body },
+        { paragraphIndex: 1, matchedSpan: p2Text },
+      ],
+      suggestedText: '每类基线须标明维护者、现行版本及生效状态。\n项目入口仅呈现摘要与权威路径，详细规范按任务加载。',
+      reason: '统一公文与规范表述',
+      action: 'track-changes',
+    })
+
+    expect(editRes.applied).toBe(true)
+    expect(editRes.message).toContain('跨 2 段')
+    const visible = chars.filter(c => !c.deleted)
+    expect(visible.map(c => c.ch).join('')).toBe(
+      `${p1Lead}每类基线须标明维护者、现行版本及生效状态。\r项目入口仅呈现摘要与权威路径，详细规范按任务加载。\r`,
+    )
+    // Leading bold subheading untouched and still bold; edited body stays non-bold
+    expect(visible.slice(0, p1Lead.length).every(c => c.bold === -1)).toBe(true)
+    expect(visible.slice(p1Lead.length).every(c => c.bold === 0)).toBe(true)
+    expect(comments).toHaveLength(1)
+  })
+
+  it('OnAddinLoad does not throw when window.wps.ribbonUI is a non-configurable native host property', () => {
+    const prevWindow = (globalThis as Record<string, unknown>).window
+    const host: Record<string, unknown> = {}
+    Object.defineProperty(host, 'ribbonUI', {
+      configurable: false,
+      enumerable: true,
+      get: () => undefined,
+      set: () => {
+        throw new TypeError('Cannot redefine property: ribbonUI')
+      },
+    })
+    ;(globalThis as Record<string, unknown>).window = { wps: host }
+    try {
+      expect(() => OnAddinLoad({ InvalidateControl: () => {} })).not.toThrow()
+      expect(OnAddinLoad({ InvalidateControl: () => {} })).toBe(true)
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as Record<string, unknown>).window
+      } else {
+        ;(globalThis as Record<string, unknown>).window = prevWindow
+      }
+    }
+  })
+
+  it('converts \\n and literal \\\\n into native WPS paragraph breaks (\\r) when expanding a single paragraph', () => {
+    const initial = '加快推进数据共享工作。\r'
+    const chars = Array.from(initial).map(ch => ({ ch, deleted: false }))
+    const makeRange = (start: number, end: number) => ({
+      get Start() {
+        return start
+      },
+      get End() {
+        return end
+      },
+      get Text() {
+        return chars.slice(start, end).map(c => c.ch).join('')
+      },
+      set Text(newVal: string) {
+        for (let i = start; i < end; i++) chars[i]!.deleted = true
+        chars.splice(end, 0, ...Array.from(newVal).map(ch => ({ ch, deleted: false })))
+      },
+      Delete() {
+        for (let i = start; i < end; i++) chars[i]!.deleted = true
+      },
+      Font: { Bold: 0 },
+      ParagraphFormat: {},
+      Select: () => {},
+    })
+
+    const fakeApp = {
+      ActiveDocument: {
+        Name: 'expand.docx',
+        FullName: 'C:\\docs\\expand.docx',
+        TrackRevisions: false,
+        PageSetup: { PageWidth: 595, PageHeight: 842, TopMargin: 72, BottomMargin: 72, LeftMargin: 72, RightMargin: 72 },
+        Paragraphs: {
+          Count: 1,
+          Item: () => ({ Range: makeRange(0, initial.length), Format: {} }),
+        },
+        Comments: { Count: 0, Item: () => ({}), Add: () => {} },
+        Range: (s = 0, e = chars.length) => makeRange(s, e),
+      },
+    } as unknown as WpsApplication
+
+    const bridge = new RealWpsDocumentBridge(() => fakeApp)
+    const out = bridge.applyEdit({
+      target: 'paragraph',
+      paragraphIndex: 0,
+      originalText: '加快推进数据共享工作。',
+      suggestedText: '加快推进数据共享工作。\\n一是完善数据目录。\n二是健全协同机制。',
+      action: 'replace',
+    })
+    expect(out.applied).toBe(true)
+    const visible = chars.filter(c => !c.deleted).map(c => c.ch).join('')
+    expect(visible).toBe('加快推进数据共享工作。\r一是完善数据目录。\r二是健全协同机制。\r')
+    expect(visible).not.toContain('\\n')
+    expect(visible).not.toContain('\n')
+  })
+
+  it('navigates reliably by activating window, falling back to 1-arg ScrollIntoView, syncing Selection.SetRange, and recovering drifted paragraphs', () => {
+    const pTexts = [
+      '第一段：背景说明。\r',
+      '新增段落：插入内容导致后续段落顺延。\r',
+      '第二段：存在错别字“按装”需要修正。\r',
+    ]
+    let offset = 0
+    const paraMeta = pTexts.map(t => {
+      const start = offset
+      offset += t.length
+      return { text: t, start, end: offset }
+    })
+
+    const calls: string[] = []
+    let selectedSpan: [number, number] | null = null
+    let setRangeArgs: [number, number] | null = null
+    let scrolledRange: [number, number] | null = null
+
+    const makeRange = (start: number, end: number, text?: string) => ({
+      Start: start,
+      End: end,
+      Text: text ?? pTexts.join('').slice(start, end),
+      Font: {},
+      ParagraphFormat: {},
+      Select() {
+        calls.push('Select')
+        selectedSpan = [start, end]
+      },
+    })
+
+    const fakeApp = {
+      ActiveDocument: {
+        Name: 'nav.docx',
+        FullName: 'C:\\docs\\nav.docx',
+        TrackRevisions: false,
+        PageSetup: { PageWidth: 595, PageHeight: 842, TopMargin: 72, BottomMargin: 72, LeftMargin: 72, RightMargin: 72 },
+        Activate() {
+          calls.push('doc.Activate')
+        },
+        ActiveWindow: {
+          Activate() {
+            calls.push('doc.ActiveWindow.Activate')
+          },
+          ScrollIntoView(r: { Start: number; End: number }, start?: boolean) {
+            // Simulate WPS build where 2-arg ScrollIntoView throws and only 1-arg works
+            if (arguments.length > 1 && start !== undefined) {
+              throw new Error('Invalid number of parameters')
+            }
+            calls.push('doc.ActiveWindow.ScrollIntoView(1-arg)')
+            scrolledRange = [r.Start, r.End]
+          },
+        },
+        Paragraphs: {
+          Count: paraMeta.length,
+          Item: (i: number) => {
+            const m = paraMeta[i - 1]!
+            return { Range: makeRange(m.start, m.end, m.text), Format: {} }
+          },
+        },
+        Comments: { Count: 0, Item: () => ({}), Add: () => {} },
+        Range: (s = 0, e = offset) => makeRange(s, e),
+      },
+      Selection: {
+        SetRange(s: number, e: number) {
+          calls.push('Selection.SetRange')
+          setRangeArgs = [s, e]
+        },
+      },
+      ScreenRefresh() {
+        calls.push('ScreenRefresh')
+      },
+    } as unknown as WpsApplication
+
+    const bridge = new RealWpsDocumentBridge(() => fakeApp)
+    // Pass old index 1 (drifted after insertion) + target span "按装" which now lives in paragraph index 2
+    bridge.navigateToParagraph(1, '按装')
+
+    const p2 = paraMeta[2]!
+    const spanOffset = p2.text.indexOf('按装')
+    const expectedStart = p2.start + spanOffset
+    const expectedEnd = expectedStart + 2
+
+    expect(calls).toContain('doc.Activate')
+    expect(calls).toContain('doc.ActiveWindow.Activate')
+    expect(calls).toContain('Select')
+    expect(calls).toContain('Selection.SetRange')
+    expect(calls).toContain('doc.ActiveWindow.ScrollIntoView(1-arg)')
+    expect(calls).toContain('ScreenRefresh')
+    expect(selectedSpan).toEqual([expectedStart, expectedEnd])
+    expect(setRangeArgs).toEqual([expectedStart, expectedEnd])
+    expect(scrolledRange).toEqual([expectedStart, expectedEnd])
   })
 })

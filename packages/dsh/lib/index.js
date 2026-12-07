@@ -2393,6 +2393,42 @@ function sanitizeJsonText(raw) {
 	}
 	return out.replace(/,\s*([}\]])/g, "$1");
 }
+/**
+* Unescape accidental double-escaped literal newline/tab sequences (e.g. "\\n", "\\r\\n", "\\t")
+* that LLMs occasionally emit inside JSON string values, while preserving legitimate Windows
+* paths like `C:\new_folder` or texts whose original already contained those literal sequences.
+*/
+function unescapeLiteralNewlines(text, preserveIfPresentIn) {
+	if (!text || !text.includes("\\")) return text;
+	const origHasCrLf = preserveIfPresentIn?.includes("\\r\\n") ?? false;
+	const origHasLf = preserveIfPresentIn?.includes("\\n") ?? false;
+	const origHasCr = preserveIfPresentIn?.includes("\\r") ?? false;
+	const origHasTab = preserveIfPresentIn?.includes("\\t") ?? false;
+	let out = text;
+	if (!origHasCrLf) out = out.replace(/\\r\\n/g, "\n");
+	if (!origHasLf) {
+		out = out.replace(/(?:\\n){2,}/g, (m) => "\n".repeat(m.length / 2));
+		out = out.replace(/\\n/g, (m, offset, str) => {
+			const prev = offset > 0 ? str[offset - 1] : "";
+			const next = str[offset + 2] ?? "";
+			if (/[A-Za-z0-9_:\\]/.test(prev) && /[a-z_]/.test(next)) return m;
+			return "\n";
+		});
+	}
+	if (!origHasCr) out = out.replace(/\\r/g, (m, offset, str) => {
+		const prev = offset > 0 ? str[offset - 1] : "";
+		const next = str[offset + 2] ?? "";
+		if (/[A-Za-z0-9_:\\]/.test(prev) && /[a-z_]/.test(next)) return m;
+		return "\n";
+	});
+	if (!origHasTab) out = out.replace(/\\t/g, (m, offset, str) => {
+		const prev = offset > 0 ? str[offset - 1] : "";
+		const next = str[offset + 2] ?? "";
+		if (/[A-Za-z0-9_:\\]/.test(prev) && /[a-z_]/.test(next)) return m;
+		return "	";
+	});
+	return out;
+}
 function extractJsonObject(raw) {
 	const sanitized = sanitizeJsonText(raw);
 	const firstBrace = sanitized.indexOf("{");
@@ -2448,31 +2484,81 @@ function styleGuideForTemplate(template) {
 	if (template.category === "academic") return "学术论文规范：表达客观严谨、术语准确、论证清晰、杜绝主观臆断与口语表达。";
 	return "现代专业文档规范：条理清晰、重点突出、表达精炼准确、无错别字与语病。";
 }
-function locateSelectionParagraph(paragraphs, selectedText, hintParagraphIndex, contextBefore, contextAfter) {
-	const needle = selectedText.trim();
+const IGNORABLE_MATCH_CHAR_RE = /[\s\x00-\x1f\u200b-\u200d\ufeff\u00a0]/;
+function compactWithIndexMap(text) {
+	let compact = "";
+	const indexMap = [];
+	for (let i = 0; i < text.length; i++) {
+		const ch = text[i];
+		if (!IGNORABLE_MATCH_CHAR_RE.test(ch)) {
+			compact += ch;
+			indexMap.push(i);
+		}
+	}
+	return {
+		compact,
+		indexMap
+	};
+}
+function computeOverlapScore(needleCompact, haystackCompact) {
+	if (!needleCompact || !haystackCompact) return 0;
+	if (haystackCompact.includes(needleCompact) || needleCompact.includes(haystackCompact)) return 1;
+	if (needleCompact.length >= 2 && haystackCompact.length >= 2) {
+		const hayBigrams = /* @__PURE__ */ new Map();
+		for (let i = 0; i < haystackCompact.length - 1; i++) {
+			const bg = haystackCompact.slice(i, i + 2);
+			hayBigrams.set(bg, (hayBigrams.get(bg) ?? 0) + 1);
+		}
+		let matched = 0;
+		const total = needleCompact.length - 1;
+		for (let i = 0; i < total; i++) {
+			const bg = needleCompact.slice(i, i + 2);
+			const count = hayBigrams.get(bg) ?? 0;
+			if (count > 0) {
+				matched++;
+				hayBigrams.set(bg, count - 1);
+			}
+		}
+		return matched / total;
+	}
+	let matchedChars = 0;
+	for (const ch of needleCompact) if (haystackCompact.includes(ch)) matchedChars++;
+	return matchedChars / needleCompact.length;
+}
+function makeSingleLocated(p, matchedSpan) {
+	return {
+		paragraphIndex: p.index,
+		endParagraphIndex: p.index,
+		paragraphMatches: [{
+			paragraphIndex: p.index,
+			matchedSpan,
+			originalParagraph: p.text
+		}],
+		matchedSpan,
+		originalParagraph: p.text
+	};
+}
+function locateSelectionParagraph(paragraphs, selectedText, hintParagraphIndex, contextBefore, contextAfter, options) {
+	const needle = selectedText.replace(/\r\n/g, "\n").replace(/[\r\x0b]/g, "\n").replace(/[\x00-\x08\x0c\x0e-\x1f\u200b-\u200d\ufeff]/g, "").trim();
 	if (!needle) throw new Error("划选内容不能为空");
+	const rawTrimmed = selectedText.trim();
 	if (hintParagraphIndex !== void 0) {
 		const hinted = paragraphs[hintParagraphIndex];
-		if (hinted && hinted.text.includes(needle)) return {
-			paragraphIndex: hinted.index,
-			matchedSpan: needle,
-			originalParagraph: hinted.text
-		};
+		if (hinted) {
+			if (hinted.text.includes(rawTrimmed)) return makeSingleLocated(hinted, rawTrimmed);
+			if (hinted.text.includes(needle)) return makeSingleLocated(hinted, needle);
+		}
 	}
-	const candidates = paragraphs.filter((p) => p.text.includes(needle));
+	const candidates = paragraphs.filter((p) => p.text.includes(rawTrimmed) || p.text.includes(needle));
 	if (candidates.length === 1) {
 		const p = candidates[0];
-		return {
-			paragraphIndex: p.index,
-			matchedSpan: needle,
-			originalParagraph: p.text
-		};
+		return makeSingleLocated(p, p.text.includes(rawTrimmed) ? rawTrimmed : needle);
 	}
 	if (candidates.length > 1) {
 		const beforeHint = (contextBefore ?? "").trim().slice(-16);
 		const afterHint = (contextAfter ?? "").trim().slice(0, 16);
 		let best = candidates[0];
-		let bestScore = -1;
+		let bestScore = -Infinity;
 		for (const c of candidates) {
 			let score = 0;
 			if (beforeHint && c.text.includes(beforeHint)) score += 2;
@@ -2483,62 +2569,177 @@ function locateSelectionParagraph(paragraphs, selectedText, hintParagraphIndex, 
 				best = c;
 			}
 		}
-		return {
-			paragraphIndex: best.index,
-			matchedSpan: needle,
-			originalParagraph: best.text
-		};
+		const span = best.text.includes(rawTrimmed) ? rawTrimmed : needle;
+		return makeSingleLocated(best, span);
 	}
-	const compactNeedle = needle.replace(/\s+/g, "");
-	for (const p of paragraphs) {
-		const idx = p.text.replace(/\s+/g, "").indexOf(compactNeedle);
-		if (idx >= 0) {
-			let nonWs = 0;
-			let start = 0;
-			let end = p.text.length;
-			for (let i = 0; i < p.text.length; i++) if (!/\s/.test(p.text[i])) {
-				if (nonWs === idx) start = i;
-				nonWs++;
-				if (nonWs === idx + compactNeedle.length) {
-					end = i + 1;
-					break;
+	const { compact: compactNeedle } = compactWithIndexMap(needle);
+	if (compactNeedle.length > 0) {
+		const singleCompactMatches = [];
+		for (const p of paragraphs) {
+			const { compact: compactPara, indexMap } = compactWithIndexMap(p.text);
+			const idx = compactPara.indexOf(compactNeedle);
+			if (idx >= 0) {
+				const start = indexMap[idx];
+				const end = indexMap[idx + compactNeedle.length - 1] + 1;
+				singleCompactMatches.push({
+					para: p,
+					start,
+					end
+				});
+			}
+		}
+		if (singleCompactMatches.length > 0) {
+			let best = singleCompactMatches[0];
+			if (singleCompactMatches.length > 1 && hintParagraphIndex !== void 0) best = singleCompactMatches.reduce((acc, cur) => Math.abs(cur.para.index - hintParagraphIndex) < Math.abs(acc.para.index - hintParagraphIndex) ? cur : acc);
+			return makeSingleLocated(best.para, best.para.text.slice(best.start, best.end));
+		}
+		const docCompactParts = [];
+		const docParaPos = [];
+		const docCharPos = [];
+		for (let pi = 0; pi < paragraphs.length; pi++) {
+			const p = paragraphs[pi];
+			const { compact, indexMap } = compactWithIndexMap(p.text);
+			if (!compact) continue;
+			docCompactParts.push(compact);
+			for (let ci = 0; ci < compact.length; ci++) {
+				docParaPos.push(pi);
+				docCharPos.push(indexMap[ci]);
+			}
+		}
+		const docCompact = docCompactParts.join("");
+		const multiHits = [];
+		let searchFrom = 0;
+		while (searchFrom <= docCompact.length - compactNeedle.length) {
+			const hit = docCompact.indexOf(compactNeedle, searchFrom);
+			if (hit < 0) break;
+			const endOffset = hit + compactNeedle.length - 1;
+			multiHits.push({
+				startOffset: hit,
+				endOffset,
+				firstPi: docParaPos[hit],
+				lastPi: docParaPos[endOffset]
+			});
+			searchFrom = hit + 1;
+			if (multiHits.length >= 20) break;
+		}
+		if (multiHits.length > 0) {
+			const beforeHint = (contextBefore ?? "").trim().slice(-16);
+			const afterHint = (contextAfter ?? "").trim().slice(0, 16);
+			let bestHit = multiHits[0];
+			let bestScore = -Infinity;
+			for (const h of multiHits) {
+				let score = 0;
+				const firstPara = paragraphs[h.firstPi];
+				const lastPara = paragraphs[h.lastPi];
+				const prevParaText = paragraphs[h.firstPi - 1]?.text ?? "";
+				const nextParaText = paragraphs[h.lastPi + 1]?.text ?? "";
+				if (beforeHint && (firstPara.text.includes(beforeHint) || prevParaText.includes(beforeHint))) score += 2;
+				if (afterHint && (lastPara.text.includes(afterHint) || nextParaText.includes(afterHint))) score += 2;
+				if (hintParagraphIndex !== void 0) {
+					if (firstPara.index === hintParagraphIndex) score += 3;
+					score -= Math.abs(firstPara.index - hintParagraphIndex) * .01;
+				}
+				if (options?.endParagraphIndex !== void 0 && lastPara.index === options.endParagraphIndex) score += 2;
+				if (score > bestScore) {
+					bestScore = score;
+					bestHit = h;
 				}
 			}
-			return {
-				paragraphIndex: p.index,
-				matchedSpan: p.text.slice(start, end),
-				originalParagraph: p.text
+			const matches = [];
+			for (let pi = bestHit.firstPi; pi <= bestHit.lastPi; pi++) {
+				const p = paragraphs[pi];
+				if (!p.text.trim() && pi !== bestHit.firstPi && pi !== bestHit.lastPi) continue;
+				const sliceStart = pi === bestHit.firstPi ? docCharPos[bestHit.startOffset] : 0;
+				const sliceEnd = pi === bestHit.lastPi ? docCharPos[bestHit.endOffset] + 1 : p.text.length;
+				const span = p.text.slice(sliceStart, sliceEnd);
+				if (!span.trim() && pi !== bestHit.firstPi && pi !== bestHit.lastPi) continue;
+				matches.push({
+					paragraphIndex: p.index,
+					matchedSpan: span,
+					originalParagraph: p.text
+				});
+			}
+			if (matches.length > 0) return {
+				paragraphIndex: matches[0].paragraphIndex,
+				endParagraphIndex: matches[matches.length - 1].paragraphIndex,
+				paragraphMatches: matches,
+				matchedSpan: matches.map((m) => m.matchedSpan).join("\n"),
+				originalParagraph: matches.map((m) => m.originalParagraph).join("\n")
 			};
+		}
+		const hintedIndices = [];
+		if (options?.selectedParagraphs && options.selectedParagraphs.length > 0) {
+			for (const sp of options.selectedParagraphs) if (sp.index >= 0 && sp.index < paragraphs.length) hintedIndices.push(sp.index);
+		} else if (hintParagraphIndex !== void 0 && hintParagraphIndex >= 0 && hintParagraphIndex < paragraphs.length) {
+			const endIdx = Math.max(hintParagraphIndex, Math.min(paragraphs.length - 1, options?.endParagraphIndex ?? hintParagraphIndex));
+			for (let i = hintParagraphIndex; i <= endIdx; i++) hintedIndices.push(i);
+		}
+		if (hintedIndices.length > 0) {
+			const hintedParas = Array.from(new Set(hintedIndices)).sort((a, b) => a - b).map((i) => paragraphs[i]).filter((p) => p.text.trim().length > 0);
+			if (hintedParas.length > 0) {
+				if (computeOverlapScore(compactNeedle, hintedParas.map((p) => compactWithIndexMap(p.text).compact).join("")) >= .45) {
+					const matches = hintedParas.map((p) => ({
+						paragraphIndex: p.index,
+						matchedSpan: p.text,
+						originalParagraph: p.text
+					}));
+					return {
+						paragraphIndex: matches[0].paragraphIndex,
+						endParagraphIndex: matches[matches.length - 1].paragraphIndex,
+						paragraphMatches: matches,
+						matchedSpan: matches.map((m) => m.matchedSpan).join("\n"),
+						originalParagraph: matches.map((m) => m.originalParagraph).join("\n")
+					};
+				}
+			}
 		}
 	}
 	throw new Error("未能在文档正文段落中精确定位到划选文本，请重新划选正文片段后重试");
 }
 async function runSelectionAiWithInvoker(invokeLlm, params) {
-	const located = locateSelectionParagraph(params.paragraphs, params.selectedText, params.paragraphIndex, params.contextBefore, params.contextAfter);
+	const located = locateSelectionParagraph(params.paragraphs, params.selectedText, params.paragraphIndex, params.contextBefore, params.contextAfter, {
+		endParagraphIndex: params.endParagraphIndex,
+		selectedParagraphs: params.selectedParagraphs
+	});
+	const isMultiParagraph = located.paragraphMatches.length > 1;
 	const prevPara = params.paragraphs[located.paragraphIndex - 1]?.text ?? "";
-	const nextPara = params.paragraphs[located.paragraphIndex + 1]?.text ?? "";
+	const nextPara = params.paragraphs[located.endParagraphIndex + 1]?.text ?? "";
+	const extraDir = params.customInstruction?.trim();
 	const modeDirective = {
 		polish: "任务：对划选片段进行高质量润色改写。保持原意不变，去除口语化与冗余，使其高度符合目标文档语体与庄重流畅度。",
+		rewrite: [
+			"任务：以划选片段为内容参考与核心意图，充分发挥中文写作与公文/专业文本重构能力进行深度重写。打破原句式与语序束缚，全面升级逻辑结构、句式节奏与专业表现力（区别于轻量润色）。",
+			"事实护栏：合理优化论述层次与过渡衔接，但严禁虚构具体数字、日期、人名、单位名或政策文号；若行文确需补填具体事实数据，必须用【待补充】明确标注。",
+			extraDir ? `重写附加方向与风格要求：${extraDir}` : ""
+		].filter(Boolean).join("\n"),
+		expand: [
+			"任务：以划选片段为纲领与参考，充分发挥 AI 文本展开能力，围绕主题进行实质性丰富与扩写。合理补充业务举措、论述层次、阐释细节、背景衔接与逻辑过渡，显著提升内容厚度与完整度。",
+			"事实护栏：严禁虚构具体统计数字、真实日期、具体人名/机构名或政策文号；展开处若需要具体指标、时间节点或案例数据，统一用【待补充】占位标注，便于作者后续快速填入。",
+			extraDir ? `扩写篇幅与重点方向要求：${extraDir}` : "扩写幅度：默认在原片段基础上适度丰富扩写至约 1.5–2 倍篇幅，保持语体与前后文自然衔接。"
+		].filter(Boolean).join("\n"),
 		verify: "任务：对划选片段进行严谨核实与风险排查。重点核查：前后文逻辑一致性、时间/数字/称谓/公文要素是否准确、政策法规/术语表述是否存在歧义或存疑处。绝不编造事实；若需人工确认请明确列出核查要点。仅在发现明确错误时给出改写建议，否则 suggestedText 保持与原文一致。",
 		proofread: "任务：对划选片段进行逐字精校。排查错别字、形近字、多字漏字、标点错误、语法病句与词语搭配不当，给出最小必要修正。",
 		typo: "任务：严格进行基础错别字与语法错误核查。只查找并修正：错别字、形近字/同音字误用、多字漏字、语病（主谓/动宾搭配不当、成分残缺、语序颠倒、否定失当、指代不明）及标点硬错。严禁进行文风润色、同义词替换或非必要改写；若无明确基础错误，suggestedText 必须与原文完全一致。",
-		custom: `任务：严格按照用户自定义指令修改或审查划选片段。用户指令：${params.customInstruction?.trim() || "优化表达"}`
+		custom: `任务：严格按照用户自定义指令修改或审查划选片段。用户指令：${extraDir || "优化表达"}`
 	};
+	const systemLines = [
+		"你是资深中文公文与专业文档审校专家。",
+		`当前文档模板规范：${styleGuideForTemplate(params.template)}`,
+		modeDirective[params.mode]
+	];
+	if (isMultiParagraph) systemLines.push(`注意：用户划选内容横跨 ${located.paragraphMatches.length} 个段落，请在 JSON 字符串值 suggestedText 中使用标准 JSON 换行转义分隔各段，严格保持恰好 ${located.paragraphMatches.length} 段（不要合并成一段，也不要输出可见字符 "\\\\n"）。`);
+	systemLines.push("必须只返回一个合法 JSON 对象，不要包含额外解释或 Markdown 围栏。中文引号请使用全角“”，避免在字符串值内使用未转义的英文双引号。字段如下：", "{\"suggestedText\": \"仅针对划选片段的修改后文本（如无需修改则原样返回）\", \"reason\": \"一句话总结修改理由或核实结论（适合直接写入 Word 批注）\", \"findings\": [\"逐条列出发现的问题或核实要点，无则空数组\"]}");
+	const system = systemLines.join("\n");
+	const spanHeader = isMultiParagraph ? `【当前完整段落（第 ${located.paragraphIndex + 1}–${located.endParagraphIndex + 1} 段，共 ${located.paragraphMatches.length} 段）】` : `【当前完整段落（第 ${located.paragraphIndex + 1} 段）】`;
 	const res = await invokeLlm({
-		system: [
-			"你是资深中文公文与专业文档审校专家。",
-			`当前文档模板规范：${styleGuideForTemplate(params.template)}`,
-			modeDirective[params.mode],
-			"必须只返回一个合法 JSON 对象，不要包含额外解释或 Markdown 围栏。中文引号请使用全角“”，避免在字符串值内使用未转义的英文双引号。字段如下：",
-			"{\"suggestedText\": \"仅针对划选片段的修改后文本（如无需修改则原样返回）\", \"reason\": \"一句话总结修改理由或核实结论（适合直接写入 Word 批注）\", \"findings\": [\"逐条列出发现的问题或核实要点，无则空数组\"]}"
-		].join("\n"),
+		system,
 		user: [
 			`【上一段参考】${prevPara || "（无）"}`,
-			`【当前完整段落（第 ${located.paragraphIndex + 1} 段）】${located.originalParagraph}`,
+			`${spanHeader}\n${located.originalParagraph}`,
 			`【下一段参考】${nextPara || "（无）"}`,
-			`【用户划选的目标片段】${located.matchedSpan}`
+			`【用户划选的目标片段】\n${located.matchedSpan}`
 		].join("\n\n"),
-		maxTokens: 1600,
+		maxTokens: params.mode === "expand" ? Math.min(4096, Math.max(2400, located.matchedSpan.length * 4)) : params.mode === "rewrite" || isMultiParagraph ? Math.min(4096, Math.max(2e3, located.matchedSpan.length * 3)) : 1600,
 		signal: params.signal
 	});
 	let parsed;
@@ -2551,12 +2752,14 @@ async function runSelectionAiWithInvoker(invokeLlm, params) {
 			findings: params.mode === "verify" ? [res.text.trim()] : []
 		};
 	}
-	const suggestedText = typeof parsed.suggestedText === "string" && parsed.suggestedText.trim() !== "" ? parsed.suggestedText : located.matchedSpan;
-	const reason = typeof parsed.reason === "string" && parsed.reason.trim() !== "" ? parsed.reason.trim() : "已完成 AI 审校分析";
-	const findings = Array.isArray(parsed.findings) ? parsed.findings.filter((x) => typeof x === "string" && x.trim() !== "") : [];
+	const suggestedText = typeof parsed.suggestedText === "string" && parsed.suggestedText.trim() !== "" ? unescapeLiteralNewlines(parsed.suggestedText, located.matchedSpan) : located.matchedSpan;
+	const reason = typeof parsed.reason === "string" && parsed.reason.trim() !== "" ? unescapeLiteralNewlines(parsed.reason.trim()) : "已完成 AI 审校分析";
+	const findings = Array.isArray(parsed.findings) ? parsed.findings.filter((x) => typeof x === "string" && x.trim() !== "").map((f) => unescapeLiteralNewlines(f)) : [];
 	return {
 		mode: params.mode,
 		paragraphIndex: located.paragraphIndex,
+		endParagraphIndex: located.endParagraphIndex,
+		paragraphMatches: located.paragraphMatches,
 		matchedSpan: located.matchedSpan,
 		originalParagraph: located.originalParagraph,
 		suggestedText,
@@ -2722,6 +2925,8 @@ async function runDocumentAiOptimizeWithInvoker(invokeLlm, params) {
 	if (targets.length === 0) throw new Error("文档中没有可供 AI 优化的正文段落");
 	const modeDesc = {
 		polish: "公文语体润色：去口语化、增强庄重感与条理性、精炼标题与表述。",
+		rewrite: `深度重写：以原文为参考重构句式、逻辑结构与专业表现力，不虚构具体数字/日期/人名/文号（需填处标【待补充】）。${params.customInstruction?.trim() ? `附加方向：${params.customInstruction.trim()}` : ""}`,
+		expand: `丰富扩写：以原文为纲领合理展开业务举措、论述层次与细节衔接，不虚构具体数字/日期/人名/文号（需填处标【待补充】）。${params.customInstruction?.trim() ? `附加方向：${params.customInstruction.trim()}` : ""}`,
 		verify: "逻辑与规范核实：检查前后矛盾、要素缺失、称谓与数据疑点，输出需核实意见（无需改原文时标 commentOnly: true）。",
 		proofread: "全文校稿：排查错别字、错词、标点、病句与重复表达。",
 		typo: "严格基础纠错（仅查错别字、形近/同音字、多字漏字、病句语法错误、标点硬错）：绝对禁止润色文风或改写无错误的正常句子！仅返回确实存在基础硬伤的段落，并按最小范围给出修正，且在每条中标注 issueCategory（取值限定为 \"typo\" | \"grammar\" | \"punctuation\" | \"duplication\"）。",
@@ -2775,10 +2980,10 @@ async function runDocumentAiOptimizeWithInvoker(invokeLlm, params) {
 			const resolved = resolveItemParagraphInBatch(batch, item);
 			if (!resolved) continue;
 			const { para, score } = resolved;
-			const suggestedText = typeof item.suggestedText === "string" && item.suggestedText.trim() !== "" ? item.suggestedText : para.text;
+			const suggestedText = typeof item.suggestedText === "string" && item.suggestedText.trim() !== "" ? unescapeLiteralNewlines(item.suggestedText, para.text) : para.text;
 			const commentOnly = item.commentOnly === true || suggestedText === para.text;
-			const reason = typeof item.reason === "string" && item.reason.trim() !== "" ? item.reason.trim() : "AI 优化建议";
-			const findings = Array.isArray(item.findings) ? item.findings.filter((x) => typeof x === "string" && x.trim() !== "") : void 0;
+			const reason = typeof item.reason === "string" && item.reason.trim() !== "" ? unescapeLiteralNewlines(item.reason.trim()) : "AI 优化建议";
+			const findings = Array.isArray(item.findings) ? item.findings.filter((x) => typeof x === "string" && x.trim() !== "").map((f) => unescapeLiteralNewlines(f)) : void 0;
 			const rawCat = typeof item.issueCategory === "string" ? item.issueCategory.trim() : "";
 			const issueCategory = rawCat === "typo" || rawCat === "grammar" || rawCat === "punctuation" || rawCat === "duplication" ? rawCat : params.mode === "typo" ? "typo" : void 0;
 			const suggestion = {

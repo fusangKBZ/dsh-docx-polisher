@@ -173,7 +173,9 @@ export class MockWpsDocumentBridge implements WpsDocumentBridge {
     return {
       text,
       paragraphIndex: this.selectedParagraphIndex,
+      endParagraphIndex: this.selectedParagraphIndex,
       selectedParagraphs: para ? [{ index: this.selectedParagraphIndex, text: para.text }] : [],
+      documentFullName: this.getDocumentInfo().fullName,
       contextBefore: this.paragraphs[this.selectedParagraphIndex - 1]?.text ?? '',
       contextAfter: this.paragraphs[this.selectedParagraphIndex + 1]?.text ?? '',
     }
@@ -208,12 +210,45 @@ export class MockWpsDocumentBridge implements WpsDocumentBridge {
     }
   }
 
-  navigateToParagraph(paragraphIndex: number): void {
+  navigateToParagraph(paragraphIndex: number, _targetText?: string): void {
     this.lastNavigatedParagraph = paragraphIndex
     this.selectedParagraphIndex = Math.max(0, Math.min(this.paragraphs.length - 1, paragraphIndex))
   }
 
   applyEdit(req: WpsEditRequest): WpsEditResult {
+    if (req.paragraphMatches && req.paragraphMatches.length > 1) {
+      const lines = req.suggestedText.replace(/\r\n/g, '\n').split('\n')
+      const nonEmptyLines = lines.filter(l => l.trim().length > 0)
+      const mapped = lines.length === req.paragraphMatches.length ? lines : nonEmptyLines
+      if (req.action === 'comment-only') {
+        this.comments.push({
+          id: `c-${this.comments.length + 1}`,
+          author: req.authorName || 'WPS公文助手',
+          date: new Date().toISOString(),
+          text: req.reason || req.suggestedText,
+          paragraphIndex: req.paragraphMatches[0]!.paragraphIndex,
+        })
+        return { applied: true, message: `已对跨段选区添加批注（Mock 预览模式）` }
+      }
+      req.paragraphMatches.forEach((m, i) => {
+        const p = this.paragraphs[m.paragraphIndex]
+        if (!p) return
+        const nextSeg = mapped[i] ?? ''
+        p.text = m.matchedSpan && p.text.includes(m.matchedSpan) ? p.text.replace(m.matchedSpan, nextSeg) : nextSeg
+        if (req.action === 'track-changes') p.hasTrackedChanges = true
+      })
+      if (req.action === 'track-changes' && req.reason) {
+        this.comments.push({
+          id: `c-${this.comments.length + 1}`,
+          author: req.authorName || 'WPS公文助手',
+          date: new Date().toISOString(),
+          text: req.reason,
+          paragraphIndex: req.paragraphMatches[0]!.paragraphIndex,
+        })
+      }
+      return { applied: true, message: `已跨 ${req.paragraphMatches.length} 段应用修改（Mock 预览模式）` }
+    }
+
     const idx = req.target === 'paragraph' && req.paragraphIndex !== undefined
       ? req.paragraphIndex
       : this.selectedParagraphIndex

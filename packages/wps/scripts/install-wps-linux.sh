@@ -2,10 +2,13 @@
 set -euo pipefail
 
 ADDIN_NAME="${ADDIN_NAME:-docx-polisher}"
-VERSION="${VERSION:-0.4.1}"
+SOURCE_DIR_ARG="${1:-}"
+VERSION="${2:-${VERSION:-0.4.2}}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-if [[ -f "${SCRIPT_DIR}/../ribbon.xml" ]]; then
+if [[ -n "${SOURCE_DIR_ARG}" && -f "${SOURCE_DIR_ARG}/ribbon.xml" ]]; then
+  SOURCE_DIR="$(cd "${SOURCE_DIR_ARG}" && pwd)"
+elif [[ -f "${SCRIPT_DIR}/../ribbon.xml" ]]; then
   SOURCE_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 elif [[ -f "${SCRIPT_DIR}/../dist/ribbon.xml" ]]; then
   SOURCE_DIR="$(cd "${SCRIPT_DIR}/../dist" && pwd)"
@@ -26,7 +29,7 @@ mkdir -p "${TARGET_DIR}"
 # Copy static assets (excluding install scripts and template manifests)
 for item in "${SOURCE_DIR}"/*; do
   base="$(basename "${item}")"
-  if [[ "${base}" == "install-scripts" || "${base}" == "publish.xml" || "${base}" == "publish-intranet.xml" ]]; then
+  if [[ "${base}" == "install-scripts" || "${base}" == "publish.xml" || "${base}" == "publish-intranet.xml" || "${base}" == "README.md" || "${base}" == *.bat ]]; then
     continue
   fi
   cp -R "${item}" "${TARGET_DIR}/"

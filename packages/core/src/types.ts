@@ -203,7 +203,7 @@ export interface InspectResult {
   }
 }
 
-export type OptimizeMode = 'polish' | 'verify' | 'proofread' | 'typo' | 'custom'
+export type OptimizeMode = 'polish' | 'rewrite' | 'expand' | 'verify' | 'proofread' | 'typo' | 'custom'
 
 export type BasicTextIssueKind = 'typo' | 'grammar' | 'punctuation' | 'duplication'
 
@@ -289,9 +289,19 @@ export interface SelectionAiRequest {
   customInstruction?: string
 }
 
+export interface SelectionParagraphMatch {
+  paragraphIndex: number
+  matchedSpan: string
+  originalParagraph: string
+}
+
 export interface SelectionAiResponse {
   mode: OptimizeMode
   paragraphIndex: number
+  /** Inclusive end paragraph index when selection spans multiple paragraphs */
+  endParagraphIndex?: number
+  /** Individual paragraph slices when selection spans one or more paragraphs */
+  paragraphMatches?: SelectionParagraphMatch[]
   matchedSpan: string
   originalParagraph: string
   suggestedText: string

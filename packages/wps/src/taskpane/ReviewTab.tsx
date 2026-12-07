@@ -260,7 +260,11 @@ export function ReviewTab(props: {
             onClick={() => {
               setActiveId(sug.id)
               setExpandedDiffIds(prev => ({ ...prev, [sug.id]: true }))
-              props.bridge.navigateToParagraph(sug.paragraphIndex)
+              try {
+                props.bridge.navigateToParagraph(sug.paragraphIndex, sug.targetSpan || sug.originalText)
+              } catch (err) {
+                props.onNotify('error', err instanceof Error ? err.message : String(err))
+              }
             }}
           >
             <div className="wps-row between">
@@ -271,6 +275,21 @@ export function ReviewTab(props: {
                 {appliedLabel && (
                   <span className="wps-badge live">{appliedLabel}</span>
                 )}
+                <button
+                  type="button"
+                  className="wps-btn sm"
+                  onClick={e => {
+                    e.stopPropagation()
+                    setActiveId(sug.id)
+                    try {
+                      props.bridge.navigateToParagraph(sug.paragraphIndex, sug.targetSpan || sug.originalText)
+                    } catch (err) {
+                      props.onNotify('error', err instanceof Error ? err.message : String(err))
+                    }
+                  }}
+                >
+                  定位
+                </button>
                 <button
                   type="button"
                   className="wps-btn sm"

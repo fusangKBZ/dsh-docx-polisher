@@ -1,6 +1,6 @@
 {
   "name": "@docx-polisher/wps-addin",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "private": true,
   "type": "module",
   "description": "WPS Office JS Add-in (Windows + Linux/信创) powered by @docx-polisher/core: selection AI polish/verify/proofread, concurrent full-document review with native TrackRevisions/Comments, and multi-template format inspection & fixing.",

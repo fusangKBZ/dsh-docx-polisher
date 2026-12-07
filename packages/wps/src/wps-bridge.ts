@@ -4,6 +4,7 @@ import {
   getHeadingRule,
   normalizeParagraphTextForTemplate,
   PAPER_DIMENSIONS_MM,
+  unescapeLiteralNewlines,
   type DiagnosticCategory,
   type DocxCommentRecord,
   type DocumentSnapshot,
@@ -130,6 +131,11 @@ interface WpsSection {
   }
 }
 
+interface WpsWindow {
+  ScrollIntoView?(range: WpsRange, start?: boolean): void
+  Activate?(): void
+}
+
 interface WpsDocument {
   Name: string
   FullName: string
@@ -153,6 +159,8 @@ interface WpsDocument {
     Count: number
     Item(index: number): WpsSection
   }
+  ActiveWindow?: WpsWindow | null
+  Activate?(): void
   Range(start?: number, end?: number): WpsRange
 }
 
@@ -161,12 +169,25 @@ export interface WpsApplication {
   Selection?: {
     Text?: string
     Range?: WpsRange
+    SetRange?(start: number, end: number): void
   }
   UserName?: string
   ScreenUpdating?: boolean
-  ActiveWindow?: {
-    ScrollIntoView?(range: WpsRange, start?: boolean): void
-  }
+  ScreenRefresh?(): void
+  ActiveWindow?: WpsWindow | null
+}
+
+export interface WpsFileSystem {
+  existsSync?(path: string): boolean
+  Exists?(path: string): boolean
+  mkdirSync?(path: string): void
+  Mkdir?(path: string): void
+  readFileString?(path: string): string
+  ReadFile?(path: string): string
+  writeFileString?(path: string, content: string): void
+  WriteFile?(path: string, content: string): void
+  writeAsBinaryString?(path: string, binary: string): void
+  WriteBinaryFile?(path: string, binary: string): void
 }
 
 export interface WpsGlobalHost {
@@ -177,6 +198,14 @@ export interface WpsGlobalHost {
   PluginStorage?: {
     getItem(key: string): string | null
     setItem(key: string, value: string): void
+  }
+  FileSystem?: WpsFileSystem
+  Env?: {
+    GetAppDataPath?(): string
+    GetRootPath?(): string
+  }
+  OAAssist?: {
+    ShellExecute?(target: string): void
   }
   ribbonUI?: {
     InvalidateControl?(id: string): void
@@ -221,6 +250,39 @@ function ptToMm(pt: number): number {
 
 function stripParagraphDelimiters(raw: string): string {
   return raw.replace(/[\r\n\x07]+$/g, '')
+}
+
+function sanitizeWpsSelectionText(raw: string): string {
+  return raw
+    .replace(/\r\n/g, '\n')
+    .replace(/[\r\x0b]/g, '\n')
+    .replace(/[\x00-\x08\x0c\x0e-\x1f\u200b-\u200d\ufeff]/g, '')
+    .replace(/\n+$/g, '')
+}
+
+const IGNORABLE_SPAN_CHAR_RE = /[\s\x00-\x1f\u200b-\u200d\ufeff\u00a0]/
+
+function findSpanOffsetsInText(cleanText: string, targetSpan: string): { start: number; end: number } | null {
+  const direct = cleanText.indexOf(targetSpan)
+  if (direct >= 0) {
+    return { start: direct, end: direct + targetSpan.length }
+  }
+  const compactTarget = targetSpan.replace(/[\s\x00-\x1f\u200b-\u200d\ufeff\u00a0]+/g, '')
+  if (!compactTarget) return null
+  let compactClean = ''
+  const indexMap: number[] = []
+  for (let i = 0; i < cleanText.length; i++) {
+    const ch = cleanText[i]!
+    if (!IGNORABLE_SPAN_CHAR_RE.test(ch)) {
+      compactClean += ch
+      indexMap.push(i)
+    }
+  }
+  const idx = compactClean.indexOf(compactTarget)
+  if (idx < 0) return null
+  const start = indexMap[idx]!
+  const end = indexMap[idx + compactTarget.length - 1]! + 1
+  return { start, end }
 }
 
 function trailingDelimiterLength(raw: string): number {
@@ -552,11 +614,15 @@ function applyMinimalDiffToRange(
   trackChanges: boolean,
 ): { changed: boolean; hunkCount: number; commentAnchor: WpsRange } {
   const oldText = stripParagraphDelimiters(targetRange.Text ?? '')
-  if (oldText === newText) {
+  // Unescape accidental literal "\n" and convert LF/CRLF into native WPS/Word paragraph break CR ("\r")
+  const wpsNewText = unescapeLiteralNewlines(newText, oldText)
+    .replace(/\r\n/g, '\r')
+    .replace(/\n/g, '\r')
+  if (oldText === wpsNewText) {
     return { changed: false, hunkCount: 0, commentAnchor: targetRange }
   }
 
-  const hunks = computeMinimalDiffHunks(oldText, newText, { mergeGapChars: 1 })
+  const hunks = computeMinimalDiffHunks(oldText, wpsNewText, { mergeGapChars: 1 })
   if (hunks.length === 0) {
     return { changed: false, hunkCount: 0, commentAnchor: targetRange }
   }
@@ -568,10 +634,10 @@ function applyMinimalDiffToRange(
   if (!canUseDirectOffsets) {
     // Fallback when embedded fields/revisions cause non-1:1 char offsets inside targetRange
     doc.TrackRevisions = trackChanges
-    targetRange.Text = newText
+    targetRange.Text = wpsNewText
     const anchorEnd = trackChanges
-      ? Math.max(baseStart, baseStart + newText.length)
-      : baseStart + newText.length
+      ? Math.max(baseStart, baseStart + wpsNewText.length)
+      : baseStart + wpsNewText.length
     return {
       changed: true,
       hunkCount: 1,
@@ -694,16 +760,19 @@ export class RealWpsDocumentBridge implements WpsDocumentBridge {
   getSelection(): WpsSelectionContext {
     const { app, doc } = this.requireDoc()
     const sel = app.Selection
-    const text = stripParagraphDelimiters(sel?.Text ?? sel?.Range?.Text ?? '')
+    const text = sanitizeWpsSelectionText(sel?.Text ?? sel?.Range?.Text ?? '')
     const selStart = sel?.Range?.Start
     const selEnd = sel?.Range?.End
+    const documentFullName = doc.FullName || doc.Name || 'wps://active.docx'
 
     let paragraphIndex: number | undefined
+    let endParagraphIndex: number | undefined
     let selectedParagraphs: Array<{ index: number; text: string }> | undefined
     let contextBefore: string | undefined
     let contextAfter: string | undefined
 
     const findParaIndexAt = (pos: number, count: number): number | undefined => {
+      if (count <= 0) return undefined
       let lo = 1
       let hi = count
       while (lo <= hi) {
@@ -711,12 +780,15 @@ export class RealWpsDocumentBridge implements WpsDocumentBridge {
         const r = doc.Paragraphs.Item(mid).Range
         if (pos < r.Start) {
           hi = mid - 1
-        } else if (pos >= r.End) {
+        } else if (pos >= r.End && !(r.Start === r.End && pos === r.Start)) {
           lo = mid + 1
         } else {
           return mid - 1
         }
       }
+      // Handle caret positioned exactly at the end of the last paragraph
+      const lastRange = doc.Paragraphs.Item(count).Range
+      if (pos === lastRange.End) return count - 1
       return undefined
     }
 
@@ -728,8 +800,9 @@ export class RealWpsDocumentBridge implements WpsDocumentBridge {
           contextBefore = stripParagraphDelimiters(doc.Paragraphs.Item(paragraphIndex).Range.Text)
         }
         const endPos = typeof selEnd === 'number' && selEnd > selStart ? selEnd - 1 : selStart
-        const endParaIndex = findParaIndexAt(endPos, count) ?? paragraphIndex
-        const lastIdx = Math.max(paragraphIndex, endParaIndex)
+        const foundEnd = findParaIndexAt(endPos, count) ?? paragraphIndex
+        const lastIdx = Math.max(paragraphIndex, foundEnd)
+        endParagraphIndex = lastIdx
         if (lastIdx + 2 <= count) {
           contextAfter = stripParagraphDelimiters(doc.Paragraphs.Item(lastIdx + 2).Range.Text)
         }
@@ -743,7 +816,17 @@ export class RealWpsDocumentBridge implements WpsDocumentBridge {
       }
     }
 
-    return { text, paragraphIndex, selectedParagraphs, contextBefore, contextAfter }
+    return {
+      text,
+      paragraphIndex,
+      endParagraphIndex,
+      selectedParagraphs,
+      selectionStart: selStart,
+      selectionEnd: selEnd,
+      documentFullName,
+      contextBefore,
+      contextAfter,
+    }
   }
 
   readSnapshot(template: FormatTemplate): DocumentSnapshot {
@@ -906,21 +989,167 @@ export class RealWpsDocumentBridge implements WpsDocumentBridge {
     }
   }
 
-  navigateToParagraph(paragraphIndex: number): void {
+  navigateToParagraph(paragraphIndex: number, targetText?: string): void {
     const { app, doc } = this.requireDoc()
-    const idx1 = paragraphIndex + 1
-    if (idx1 < 1 || idx1 > doc.Paragraphs.Count) return
-    const pRange = doc.Paragraphs.Item(idx1).Range
-    const trimLen = trailingDelimiterLength(pRange.Text ?? '')
-    const target = trimLen > 0 && pRange.End - trimLen >= pRange.Start
-      ? doc.Range(pRange.Start, pRange.End - trimLen)
-      : pRange
-    target.Select()
-    try {
-      app.ActiveWindow?.ScrollIntoView?.(target, true)
-    } catch {
-      // Select() already scrolls in most WPS builds
+    const count = doc.Paragraphs.Count
+    if (count <= 0) return
+
+    let idx1 = Math.max(1, Math.min(count, paragraphIndex + 1))
+    const probe = targetText?.trim() ?? ''
+    let matchedSpanOffsets: { start: number; end: number } | null = null
+
+    if (probe) {
+      const probeNeedle = probe.length > 60 ? probe.slice(0, 60) : probe
+      const checkParagraph = (i1: number): { start: number; end: number } | null => {
+        const clean = stripParagraphDelimiters(doc.Paragraphs.Item(i1).Range.Text ?? '')
+        if (!clean) return null
+        return findSpanOffsetsInText(clean, probe) ?? findSpanOffsetsInText(clean, probeNeedle)
+      }
+
+      matchedSpanOffsets = checkParagraph(idx1)
+      if (!matchedSpanOffsets) {
+        // Recover from paragraph index drift (e.g. after earlier edits inserted/deleted paragraphs)
+        for (let delta = 1; delta < count; delta++) {
+          const up = idx1 - delta
+          if (up >= 1) {
+            const hit = checkParagraph(up)
+            if (hit) {
+              idx1 = up
+              matchedSpanOffsets = hit
+              break
+            }
+          }
+          const down = idx1 + delta
+          if (down <= count) {
+            const hit = checkParagraph(down)
+            if (hit) {
+              idx1 = down
+              matchedSpanOffsets = hit
+              break
+            }
+          }
+        }
+      }
     }
+
+    const pRange = doc.Paragraphs.Item(idx1).Range
+    const rawText = pRange.Text ?? ''
+    const trimLen = trailingDelimiterLength(rawText)
+    const safeEnd = Math.max(pRange.Start, pRange.End - trimLen)
+
+    let target: WpsRange = safeEnd >= pRange.Start && trimLen > 0
+      ? doc.Range(pRange.Start, safeEnd)
+      : pRange
+
+    if (
+      matchedSpanOffsets &&
+      pRange.Start + matchedSpanOffsets.end <= safeEnd &&
+      matchedSpanOffsets.end > matchedSpanOffsets.start
+    ) {
+      target = doc.Range(pRange.Start + matchedSpanOffsets.start, pRange.Start + matchedSpanOffsets.end)
+    }
+
+    // Activate document & window first so WPS repaints selection & scrolls even when invoked from TaskPane WebView
+    try {
+      doc.Activate?.()
+    } catch {
+      // ignore
+    }
+    const windows = [doc.ActiveWindow, app.ActiveWindow].filter(
+      (w, idx, arr): w is WpsWindow => Boolean(w) && arr.indexOf(w) === idx,
+    )
+    for (const win of windows) {
+      try {
+        win.Activate?.()
+        break
+      } catch {
+        // ignore
+      }
+    }
+
+    try {
+      target.Select()
+    } catch {
+      try {
+        pRange.Select()
+      } catch {
+        // ignore
+      }
+    }
+
+    try {
+      app.Selection?.SetRange?.(target.Start, target.End)
+    } catch {
+      // ignore on builds without Selection.SetRange
+    }
+
+    // Try 2-arg ScrollIntoView(target, true) first, then 1-arg ScrollIntoView(target) across doc/app windows
+    let scrolled = false
+    for (const win of windows) {
+      if (typeof win.ScrollIntoView !== 'function') continue
+      try {
+        win.ScrollIntoView(target, true)
+        scrolled = true
+        break
+      } catch {
+        try {
+          win.ScrollIntoView(target)
+          scrolled = true
+          break
+        } catch {
+          // try next window candidate
+        }
+      }
+    }
+    if (!scrolled) {
+      try {
+        app.ActiveWindow?.ScrollIntoView?.(pRange)
+      } catch {
+        // ignore
+      }
+    }
+
+    try {
+      app.ScreenRefresh?.()
+    } catch {
+      // ignore
+    }
+  }
+
+  private resolveParagraphRange(
+    doc: WpsDocument,
+    paragraphIndex: number,
+    targetSpan?: string,
+    selectionStart?: number,
+    selectionEnd?: number,
+  ): WpsRange {
+    if (paragraphIndex < 0 || paragraphIndex >= doc.Paragraphs.Count) {
+      throw new Error('无法定位目标段落，请重新划选文本或刷新审阅列表')
+    }
+    const pRange = doc.Paragraphs.Item(paragraphIndex + 1).Range
+    const rawText = pRange.Text ?? ''
+    const trimLen = trailingDelimiterLength(rawText)
+    const cleanText = stripParagraphDelimiters(rawText)
+    const safeEnd = Math.max(pRange.Start, pRange.End - trimLen)
+
+    if (targetSpan) {
+      const offsets = findSpanOffsetsInText(cleanText, targetSpan)
+      if (offsets) {
+        return doc.Range(pRange.Start + offsets.start, pRange.Start + offsets.end)
+      }
+    }
+
+    if (
+      typeof selectionStart === 'number' &&
+      typeof selectionEnd === 'number' &&
+      selectionStart >= pRange.Start &&
+      selectionEnd <= safeEnd &&
+      selectionEnd > selectionStart
+    ) {
+      return doc.Range(selectionStart, selectionEnd)
+    }
+
+    return doc.Range(pRange.Start, safeEnd)
   }
 
   private resolveTargetRange(doc: WpsDocument, app: WpsApplication, req: WpsEditRequest): WpsRange {
@@ -939,20 +1168,7 @@ export class RealWpsDocumentBridge implements WpsDocumentBridge {
     if (idx === undefined || idx < 0 || idx >= doc.Paragraphs.Count) {
       throw new Error('无法定位目标段落，请重新划选文本或刷新审阅列表')
     }
-    const pRange = doc.Paragraphs.Item(idx + 1).Range
-    const rawText = pRange.Text ?? ''
-    const trimLen = trailingDelimiterLength(rawText)
-    const cleanText = stripParagraphDelimiters(rawText)
-
-    if (req.targetSpan) {
-      const pos = cleanText.indexOf(req.targetSpan)
-      if (pos >= 0) {
-        return doc.Range(pRange.Start + pos, pRange.Start + pos + req.targetSpan.length)
-      }
-    }
-
-    const safeEnd = Math.max(pRange.Start, pRange.End - trimLen)
-    return doc.Range(pRange.Start, safeEnd)
+    return this.resolveParagraphRange(doc, idx, req.targetSpan, req.selectionStart, req.selectionEnd)
   }
 
   applyEdit(req: WpsEditRequest): WpsEditResult {
@@ -962,7 +1178,6 @@ export class RealWpsDocumentBridge implements WpsDocumentBridge {
     const author = req.authorName?.trim()
 
     try {
-      const targetRange = this.resolveTargetRange(doc, app, req)
       if (author) {
         try {
           app.UserName = author
@@ -970,6 +1185,98 @@ export class RealWpsDocumentBridge implements WpsDocumentBridge {
           // Read-only in some restricted builds
         }
       }
+
+      // Multi-paragraph edit path: apply per-paragraph minimal diff in reverse order to protect paragraph/table/bold formatting
+      const multiEntries: Array<{ paragraphIndex: number; matchedSpan?: string }> =
+        req.paragraphMatches && req.paragraphMatches.length > 1
+          ? req.paragraphMatches
+          : req.paragraphIndex !== undefined &&
+              req.endParagraphIndex !== undefined &&
+              req.endParagraphIndex > req.paragraphIndex
+            ? Array.from(
+                { length: req.endParagraphIndex - req.paragraphIndex + 1 },
+                (_, offset) => ({ paragraphIndex: req.paragraphIndex! + offset }),
+              )
+            : []
+
+      if (multiEntries.length > 1) {
+        const validEntries = multiEntries.filter(
+          e => e.paragraphIndex >= 0 && e.paragraphIndex < doc.Paragraphs.Count,
+        )
+        if (validEntries.length === 0) {
+          throw new Error('无法定位目标段落，请重新划选文本或刷新审阅列表')
+        }
+
+        if (req.action === 'comment-only') {
+          const firstEntry = validEntries[0]!
+          const anchor = this.resolveParagraphRange(doc, firstEntry.paragraphIndex, firstEntry.matchedSpan)
+          doc.Comments.Add(anchor, req.reason?.trim() || req.suggestedText)
+          return { applied: true, message: `已对第 ${validEntries[0]!.paragraphIndex + 1}–${validEntries[validEntries.length - 1]!.paragraphIndex + 1} 段写入 WPS 原生批注` }
+        }
+
+        const normalizedSuggested = unescapeLiteralNewlines(req.suggestedText, req.originalText)
+          .replace(/\r\n/g, '\n')
+          .replace(/\r/g, '\n')
+        const rawLines = normalizedSuggested.split('\n')
+        const nonEmptyLines = rawLines.filter(l => l.trim().length > 0)
+
+        let mappedTexts: string[]
+        if (rawLines.length === validEntries.length) {
+          mappedTexts = rawLines
+        } else if (nonEmptyLines.length === validEntries.length) {
+          mappedTexts = nonEmptyLines
+        } else {
+          // Gracefully align when AI merged or split lines across paragraphs without breaking paragraph/table boundaries
+          mappedTexts = validEntries.map((_, idx) => {
+            if (idx < nonEmptyLines.length - 1) return nonEmptyLines[idx]!
+            if (idx === validEntries.length - 1) {
+              return nonEmptyLines.slice(idx).join('\n')
+            }
+            return nonEmptyLines[idx] ?? ''
+          })
+        }
+
+        const trackChanges = req.action === 'track-changes'
+        let totalHunks = 0
+        let firstCommentAnchor: WpsRange | undefined
+
+        // Apply strictly from bottom paragraph to top paragraph so earlier offsets never shift
+        for (let i = validEntries.length - 1; i >= 0; i--) {
+          const entry = validEntries[i]!
+          const targetRange = this.resolveParagraphRange(doc, entry.paragraphIndex, entry.matchedSpan)
+          const diffRes = applyMinimalDiffToRange(doc, targetRange, mappedTexts[i] ?? '', trackChanges)
+          if (diffRes.changed) {
+            totalHunks += diffRes.hunkCount
+            firstCommentAnchor = diffRes.commentAnchor
+          }
+        }
+
+        if (trackChanges && req.reason?.trim()) {
+          const anchor =
+            firstCommentAnchor ??
+            this.resolveParagraphRange(doc, validEntries[0]!.paragraphIndex, validEntries[0]!.matchedSpan)
+          doc.Comments.Add(anchor, req.reason.trim())
+        }
+
+        if (trackChanges) {
+          return {
+            applied: true,
+            message:
+              totalHunks > 0
+                ? `已跨 ${validEntries.length} 段按最小改动写入 ${totalHunks} 处 WPS 原生修订${req.reason?.trim() ? '与批注' : ''}`
+                : '内容与原文一致，已仅写入批注',
+          }
+        }
+        return {
+          applied: true,
+          message:
+            totalHunks > 0
+              ? `已跨 ${validEntries.length} 段局部替换 ${totalHunks} 处字词（保留原段混合格式）`
+              : '内容与原文一致，无需替换',
+        }
+      }
+
+      const targetRange = this.resolveTargetRange(doc, app, req)
 
       if (req.action === 'comment-only') {
         doc.Comments.Add(targetRange, req.reason?.trim() || req.suggestedText)

@@ -1,6 +1,6 @@
 {
   "name": "docx-polisher",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "DSH Desktop plugin depending on dsh-better-sidebar: multi-template Word (.docx) format compliance (GB/T 9704, academic thesis, business report, custom templates), authentic Word preview with Track Changes & side-by-side comparison, cursor selection AI polish/verify/proofread popover, and DSH Agent tools.",
   "type": "module",
   "license": "MIT",

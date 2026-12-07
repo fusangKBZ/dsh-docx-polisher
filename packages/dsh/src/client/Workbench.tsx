@@ -134,7 +134,10 @@ export function Workbench(props: TabComponentProps & { sidebar: BetterSidebarSer
         path: docPath.trim(),
         templateId: activeTemplateId,
         mode: aiMode,
-        customInstruction: aiMode === 'custom' ? aiCustomPrompt : undefined,
+        customInstruction:
+          aiMode === 'custom' || aiMode === 'rewrite' || aiMode === 'expand'
+            ? aiCustomPrompt.trim() || undefined
+            : undefined,
       })
       setSuggestions(res.suggestions)
       setSelectedSugIds(new Set(res.suggestions.map(s => s.id)))
@@ -419,6 +422,8 @@ export function Workbench(props: TabComponentProps & { sidebar: BetterSidebarSer
               <div className="dp-row" style={{ marginBottom: 8 }}>
                 <div className="dp-seg">
                   <button className={aiMode === 'polish' ? 'active' : ''} onClick={() => setAiMode('polish')}>✨ 公文润色</button>
+                  <button className={aiMode === 'rewrite' ? 'active' : ''} onClick={() => setAiMode('rewrite')}>🔄 深度重写</button>
+                  <button className={aiMode === 'expand' ? 'active' : ''} onClick={() => setAiMode('expand')}>➕ 丰富扩写</button>
                   <button className={aiMode === 'verify' ? 'active' : ''} onClick={() => setAiMode('verify')}>🔍 核实查验</button>
                   <button className={aiMode === 'proofread' ? 'active' : ''} onClick={() => setAiMode('proofread')}>📝 错别字校稿</button>
                   <button className={aiMode === 'custom' ? 'active' : ''} onClick={() => setAiMode('custom')}>💬 自定义</button>
@@ -431,10 +436,16 @@ export function Workbench(props: TabComponentProps & { sidebar: BetterSidebarSer
                   {busy ? 'AI 分析中…' : '开始整篇分析'}
                 </button>
               </div>
-              {aiMode === 'custom' && (
+              {(aiMode === 'custom' || aiMode === 'rewrite' || aiMode === 'expand') && (
                 <input
                   className="dp-input"
-                  placeholder="输入整篇优化指令（例如：精简冗余表达、统一称谓口径）…"
+                  placeholder={
+                    aiMode === 'rewrite'
+                      ? '可选：输入重写方向（例如：改写成领导讲话口吻、强化问题导向）…'
+                      : aiMode === 'expand'
+                        ? '可选：输入扩写重点（例如：着重补充落地举措与保障机制，约 1.5–2 倍篇幅）…'
+                        : '输入整篇优化指令（例如：精简冗余表达、统一称谓口径）…'
+                  }
                   value={aiCustomPrompt}
                   onChange={e => setAiCustomPrompt(e.target.value)}
                 />

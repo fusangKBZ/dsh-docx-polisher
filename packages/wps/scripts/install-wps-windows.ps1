@@ -1,7 +1,7 @@
 ﻿param(
   [string]$SourceDir = '',
   [string]$AddinName = 'docx-polisher',
-  [string]$Version = '0.4.1',
+  [string]$Version = '0.4.2',
   [switch]$EnableOemLocalServer
 )
 
@@ -29,8 +29,8 @@ if (Test-Path $TargetDir) {
 }
 New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
 
-# Copy static add-in assets excluding nested install-scripts
-Get-ChildItem -Path $SourceDir -Force | Where-Object { $_.Name -notin @('install-scripts', 'publish.xml', 'publish-intranet.xml') } | ForEach-Object {
+# Copy static add-in assets excluding nested install-scripts and root helper files
+Get-ChildItem -Path $SourceDir -Force | Where-Object { $_.Name -notin @('install-scripts', 'publish.xml', 'publish-intranet.xml', 'README.md') -and $_.Extension -ne '.bat' } | ForEach-Object {
   Copy-Item -Path $_.FullName -Destination $TargetDir -Recurse -Force
 }
 

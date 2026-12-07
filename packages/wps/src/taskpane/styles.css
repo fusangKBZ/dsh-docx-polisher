@@ -89,6 +89,32 @@ body,
   border: 1px solid #fde68a;
 }
 
+.wps-badge.update {
+  background: #fef3c7;
+  color: #b45309;
+  border: 1px solid #fcd34d;
+  cursor: pointer;
+}
+
+.wps-badge.update:hover {
+  background: #fde68a;
+}
+
+.wps-release-notes {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
 .wps-doc-meta {
   margin-top: 3px;
   font-size: 11px;

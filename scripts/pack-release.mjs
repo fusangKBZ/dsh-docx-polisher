@@ -25,7 +25,7 @@ execSync(`npm pack --pack-destination "${releaseDir}"`, {
 
 // 2. Pack WPS portable static distribution (.zip)
 const wpsPkg = JSON.parse(readFileSync(resolve(wpsDir, 'package.json'), 'utf8'))
-const wpsVersion = wpsPkg.version || '0.4.1'
+const wpsVersion = wpsPkg.version || '0.4.2'
 const wpsZipPath = resolve(releaseDir, `docx-polisher-wps-${wpsVersion}.zip`)
 
 const zip = new JSZip()
@@ -44,6 +44,26 @@ function addDirToZip(dir, baseDir) {
 
 addDirToZip(wpsDistDir, wpsDistDir)
 zip.file('README.md', readFileSync(resolve(wpsDir, 'README.md')))
+
+const winOneClickBat = [
+  '@echo off',
+  'chcp 65001 >nul',
+  `echo ============================================================`,
+  `echo   Docx Polisher WPS Add-in v${wpsVersion} Offline Installer`,
+  `echo ============================================================`,
+  'echo.',
+  `powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0install-scripts\\install-wps-windows.ps1" -SourceDir "%~dp0." -Version "${wpsVersion}"`,
+  'if %errorlevel% neq 0 (',
+  '  echo.',
+  '  echo [ERROR] Installation failed. Please check the output above.',
+  '  pause',
+  '  exit /b %errorlevel%',
+  ')',
+  'echo.',
+  'pause',
+  '',
+].join('\r\n')
+zip.file('一键安装或升级-Windows.bat', winOneClickBat)
 
 const zipBuffer = await zip.generateAsync({
   type: 'nodebuffer',

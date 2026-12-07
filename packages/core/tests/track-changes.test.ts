@@ -4,7 +4,7 @@ import { createDefectiveGovdocBuffer } from './fixtures.ts'
 import { applyDocxFixesAndEdits } from '../src/ooxml/gbt9704-fixer.ts'
 import { inspectDocxBuffer } from '../src/ooxml/gbt9704-rules.ts'
 import { GBT9704_TEMPLATE } from '../src/ooxml/templates.ts'
-import { locateSelectionParagraph } from '../src/ai/engine.ts'
+import { locateSelectionParagraph, runSelectionAiWithInvoker } from '../src/ai/engine.ts'
 import { revertTrackedChangesToOriginalBuffer } from '../src/ooxml/track-changes.ts'
 import {
   directChildren,
@@ -259,5 +259,159 @@ describe('Track Changes, Comments & Selection Range Write-Back', () => {
     expect(commentRuns.find(r => r.text.includes('基本信息：'))?.bold).toBe(true)
     expect(commentRuns.find(r => r.text === '洛阳轴承研究所')?.bold).toBe(false)
     expect(commentRuns.find(r => r.text.includes('科技型企业'))?.bold).toBe(false)
+  })
+
+  it('locates multi-paragraph selections, WPS control chars (\\r/\\x07/\\x0b), and Track Changes fallback hints', async () => {
+    const paragraphs = [
+      {
+        index: 0,
+        text: '1. 基线治理。每类基线标明维护者、当前版本、适用范围和生效状态。',
+        originalText: '1. 基线治理。每类基线标明维护者、当前版本、适用范围和生效状态。',
+        revisedText: '1. 基线治理。每类基线标明维护者、当前版本、适用范围和生效状态。',
+        segments: [{ kind: 'normal' as const, text: '1. 基线治理。每类基线标明维护者、当前版本、适用范围和生效状态。' }],
+        role: 'body' as const,
+      },
+      {
+        index: 1,
+        text: '项目入口只给出摘要与权威路径；详细规范按任务加载。',
+        originalText: '项目入口只给出摘要与权威路径；详细规范按任务加载。',
+        revisedText: '项目入口只给出摘要与权威路径；详细规范按任务加载。',
+        segments: [{ kind: 'normal' as const, text: '项目入口只给出摘要与权威路径；详细规范按任务加载。' }],
+        role: 'body' as const,
+      },
+      {
+        index: 2,
+        text: '接口契约尽量由类型或模式文件表达，样板应能运行，规则尽量有自动检查。',
+        originalText: '接口契约尽量由类型或模式文件表达，样板应能运行，规则尽量有自动检查。',
+        revisedText: '接口契约尽量由类型或模式文件表达，样板应能运行，规则尽量有自动检查。',
+        segments: [{ kind: 'normal' as const, text: '接口契约尽量由类型或模式文件表达，样板应能运行，规则尽量有自动检查。' }],
+        role: 'body' as const,
+      },
+    ]
+
+    // 1. Multi-paragraph partial-start to full-end selection with WPS \r + table cell \x07 + soft break \x0b
+    const multiText =
+      '每类基线标明维护者、当前版本、适用范围和生效状态。\r\x07项目入口只给出摘要与权威路径；\x0b详细规范按任务加载。\r接口契约尽量由类型或模式文件表达，样板应能运行，规则尽量有自动检查。'
+    const located = locateSelectionParagraph(paragraphs, multiText, 0, undefined, undefined, { endParagraphIndex: 2 })
+    expect(located.paragraphIndex).toBe(0)
+    expect(located.endParagraphIndex).toBe(2)
+    expect(located.paragraphMatches).toHaveLength(3)
+    expect(located.paragraphMatches[0]!.matchedSpan).toBe('每类基线标明维护者、当前版本、适用范围和生效状态。')
+    expect(located.paragraphMatches[1]!.matchedSpan).toBe('项目入口只给出摘要与权威路径；详细规范按任务加载。')
+    expect(located.paragraphMatches[2]!.matchedSpan).toBe('接口契约尽量由类型或模式文件表达，样板应能运行，规则尽量有自动检查。')
+
+    // 2. Live WPS COM hint fallback when Track Changes/auto-numbering introduces minor text diff
+    const minorDiffText = '每类基线标明维护者、当前版本、适用范围与生效状态（已修订）。'
+    const hinted = locateSelectionParagraph(paragraphs, minorDiffText, 0, undefined, undefined, {
+      selectedParagraphs: [{ index: 0, text: paragraphs[0]!.text }],
+    })
+    expect(hinted.paragraphIndex).toBe(0)
+    expect(hinted.endParagraphIndex).toBe(0)
+
+    // 3. Completely unrelated text from another document still throws a clear error
+    expect(() =>
+      locateSelectionParagraph(paragraphs, 'Education Ministry Student Status Online Verification Report', 0, undefined, undefined, {
+        selectedParagraphs: [{ index: 0, text: paragraphs[0]!.text }],
+      }),
+    ).toThrow('未能在文档正文段落中精确定位到划选文本')
+
+    // 4. runSelectionAiWithInvoker preserves multi-paragraph metadata and passes multi-paragraph directive
+    let capturedSystem = ''
+    const aiRes = await runSelectionAiWithInvoker(
+      async req => {
+        capturedSystem = req.system
+        return {
+          text: JSON.stringify({
+            suggestedText:
+              '每类基线须明确维护者、现行版本、适用范围及生效状态。\n项目入口仅呈现摘要与权威路径，详细规范按任务动态加载。\n接口契约优先采用类型或模式文件定义，样板须可运行，规则尽量配套自动校验。',
+            reason: '提升技术治理条文严谨性与一致性',
+            findings: ['优化并列句式'],
+          }),
+        }
+      },
+      {
+        paragraphs,
+        template: GBT9704_TEMPLATE,
+        mode: 'polish',
+        selectedText: multiText,
+        paragraphIndex: 0,
+        endParagraphIndex: 2,
+      },
+    )
+    expect(capturedSystem).toContain('横跨 3 个段落')
+    expect(aiRes.paragraphIndex).toBe(0)
+    expect(aiRes.endParagraphIndex).toBe(2)
+    expect(aiRes.paragraphMatches).toHaveLength(3)
+  })
+
+  it('supports rewrite and expand selection modes with factual 【待补充】 guardrail, custom direction, and higher maxTokens', async () => {
+    const paragraphs = [
+      {
+        index: 0,
+        text: '加快推进数据共享工作，提升跨部门协同效率。',
+        originalText: '加快推进数据共享工作，提升跨部门协同效率。',
+        revisedText: '加快推进数据共享工作，提升跨部门协同效率。',
+        segments: [{ kind: 'normal' as const, text: '加快推进数据共享工作，提升跨部门协同效率。' }],
+        role: 'body' as const,
+      },
+    ]
+
+    const calls: Array<{ system: string; maxTokens?: number }> = []
+
+    const rewriteRes = await runSelectionAiWithInvoker(
+      async req => {
+        calls.push({ system: req.system, maxTokens: req.maxTokens })
+        return {
+          text: JSON.stringify({
+            suggestedText: '着力打通部门数据壁垒，构建高效协同的数据共享新格局。',
+            reason: '按公文动宾结构深度重构表达',
+            findings: ['强化主旨与执行力度'],
+          }),
+        }
+      },
+      {
+        paragraphs,
+        template: GBT9704_TEMPLATE,
+        mode: 'rewrite',
+        selectedText: paragraphs[0]!.text,
+        paragraphIndex: 0,
+        customInstruction: '按规范公文语体重构表达；突出改革力度',
+      },
+    )
+
+    expect(rewriteRes.mode).toBe('rewrite')
+    expect(calls[0]!.system).toContain('深度重写')
+    expect(calls[0]!.system).toContain('【待补充】')
+    expect(calls[0]!.system).toContain('突出改革力度')
+    expect(calls[0]!.maxTokens).toBeGreaterThanOrEqual(2000)
+
+    const expandRes = await runSelectionAiWithInvoker(
+      async req => {
+        calls.push({ system: req.system, maxTokens: req.maxTokens })
+        return {
+          text: JSON.stringify({
+            suggestedText:
+              '聚焦业务协同痛点，加快构建全链条数据共享机制。一是完善数据目录与接口规范，明确牵头部门职责与更新周期【待补充】；二是健全跨部门联席调度与安全审计机制，切实提升政务协同效能。',
+            reason: '补充具体举措与分层展开，未虚构数据',
+            findings: ['按两点举措展开', '具体周期已标【待补充】'],
+          }),
+        }
+      },
+      {
+        paragraphs,
+        template: GBT9704_TEMPLATE,
+        mode: 'expand',
+        selectedText: paragraphs[0]!.text,
+        paragraphIndex: 0,
+        customInstruction: '深度扩写至约 2–3 倍篇幅；着重补充落地保障措施',
+      },
+    )
+
+    expect(expandRes.mode).toBe('expand')
+    expect(calls[1]!.system).toContain('丰富与扩写')
+    expect(calls[1]!.system).toContain('【待补充】')
+    expect(calls[1]!.system).toContain('着重补充落地保障措施')
+    expect(calls[1]!.maxTokens).toBeGreaterThanOrEqual(2400)
+    expect(expandRes.suggestedText).toContain('【待补充】')
   })
 })

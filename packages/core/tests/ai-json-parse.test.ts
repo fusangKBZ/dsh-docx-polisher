@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { extractJsonObject, extractSuggestionsTolerant, splitParagraphBatches } from '../src/ai/engine.ts'
+import {
+  extractJsonObject,
+  extractSuggestionsTolerant,
+  runSelectionAiWithInvoker,
+  splitParagraphBatches,
+  unescapeLiteralNewlines,
+} from '../src/ai/engine.ts'
+import { GBT9704_TEMPLATE } from '../src/ooxml/templates.ts'
 import type { ParsedParagraph } from '../src/types.ts'
 
 describe('Tolerant LLM JSON parsing', () => {
@@ -37,5 +44,45 @@ describe('Tolerant LLM JSON parsing', () => {
     expect(flattened).toHaveLength(120)
     expect(flattened[0]!.index).toBe(0)
     expect(flattened[119]!.index).toBe(119)
+  })
+
+  it('unescapes double-escaped literal \\n/\\r\\n/\\t from LLM JSON while preserving Windows paths', async () => {
+    expect(unescapeLiteralNewlines('第一段内容。\\n第二段内容。\\n\\n第三段内容。')).toBe(
+      '第一段内容。\n第二段内容。\n\n第三段内容。',
+    )
+    expect(unescapeLiteralNewlines('行一\\r\\n行二')).toBe('行一\n行二')
+    expect(unescapeLiteralNewlines('路径位于 C:\\new_folder\\readme.txt 中。\\n下一段。')).toBe(
+      '路径位于 C:\\new_folder\\readme.txt 中。\n下一段。',
+    )
+    // Preserves literal \n if the original text intentionally contained it
+    expect(unescapeLiteralNewlines('示例：使用 \\n 换行', '示例：使用 \\n 换行')).toBe('示例：使用 \\n 换行')
+
+    // End-to-end: LLM returns double-escaped \\n inside JSON string
+    const paragraphs: ParsedParagraph[] = [
+      {
+        index: 0,
+        text: '加快推进数据共享工作。',
+        originalText: '加快推进数据共享工作。',
+        revisedText: '加快推进数据共享工作。',
+        segments: [{ kind: 'normal', text: '加快推进数据共享工作。' }],
+        role: 'body',
+      },
+    ]
+    const res = await runSelectionAiWithInvoker(
+      async () => ({
+        text: '{"suggestedText":"总起要求。\\\\n一是完善数据目录。\\\\n二是健全协同机制。","reason":"分层展开\\\\n增强条理","findings":["补充举措\\\\n明晰路径"]}',
+      }),
+      {
+        paragraphs,
+        template: GBT9704_TEMPLATE,
+        mode: 'expand',
+        selectedText: '加快推进数据共享工作。',
+        paragraphIndex: 0,
+      },
+    )
+    expect(res.suggestedText).toBe('总起要求。\n一是完善数据目录。\n二是健全协同机制。')
+    expect(res.suggestedText).not.toContain('\\n')
+    expect(res.reason).toBe('分层展开\n增强条理')
+    expect(res.findings[0]).toBe('补充举措\n明晰路径')
   })
 })

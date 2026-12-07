@@ -10,6 +10,8 @@
           <button id="btnTitlePolish" label="标题润色" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
           <button id="btnFullReview" label="全篇AI审阅" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
           <button id="btnPolish" label="划选润色" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
+          <button id="btnRewrite" label="划选重写" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
+          <button id="btnExpand" label="划选扩写" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
           <button id="btnProofread" label="划选校稿" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
           <button id="btnVerify" label="划选核实" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
         </group>

@@ -390,7 +390,11 @@ export function FormatTab(props: {
                 className={`wps-card ${diag.paragraphIndex !== undefined ? 'interactive' : ''}`}
                 onClick={() => {
                   if (diag.paragraphIndex !== undefined) {
-                    props.bridge.navigateToParagraph(diag.paragraphIndex)
+                    try {
+                      props.bridge.navigateToParagraph(diag.paragraphIndex)
+                    } catch (err) {
+                      props.onNotify('error', err instanceof Error ? err.message : String(err))
+                    }
                   }
                 }}
               >

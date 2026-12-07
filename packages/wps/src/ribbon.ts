@@ -46,7 +46,14 @@ function openOrShowTaskPane(toggleIfVisible: boolean, hashQuery?: string): void 
     paneId = null
   }
 
-  let pane = paneId && typeof host.GetTaskPane === 'function' ? host.GetTaskPane(paneId) : null
+  let pane = null
+  if (paneId && typeof host.GetTaskPane === 'function') {
+    try {
+      pane = host.GetTaskPane(paneId)
+    } catch {
+      pane = null
+    }
+  }
   if (!pane) {
     pane = host.CreateTaskPane(getTaskPaneUrl(hashQuery), '公文润色与规范审校')
     try {
@@ -68,10 +75,25 @@ function openOrShowTaskPane(toggleIfVisible: boolean, hashQuery?: string): void 
   pane.Visible = toggleIfVisible ? !pane.Visible : true
 }
 
-function OnAddinLoad(ribbonUI?: { InvalidateControl?(id: string): void }): boolean {
-  const host = getHost()
-  if (host && ribbonUI) {
-    host.ribbonUI = ribbonUI
+let cachedRibbonUI: { InvalidateControl?(id: string): void } | undefined
+
+export function getCachedRibbonUI(): { InvalidateControl?(id: string): void } | undefined {
+  return cachedRibbonUI
+}
+
+export function OnAddinLoad(ribbonUI?: { InvalidateControl?(id: string): void }): boolean {
+  if (ribbonUI) {
+    cachedRibbonUI = ribbonUI
+    const host = getHost()
+    if (host) {
+      try {
+        if (!host.ribbonUI) {
+          host.ribbonUI = ribbonUI
+        }
+      } catch {
+        // Some WPS builds define window.wps.ribbonUI as a non-configurable native host property
+      }
+    }
   }
   return true
 }
@@ -92,6 +114,14 @@ function OnAction(control?: RibbonControl): boolean {
       break
     case 'btnPolish':
       dispatchCommand({ tab: 'selection', action: 'selection-ai', mode: 'polish' })
+      openOrShowTaskPane(false, 'tab=selection')
+      break
+    case 'btnRewrite':
+      dispatchCommand({ tab: 'selection', action: 'selection-ai', mode: 'rewrite' })
+      openOrShowTaskPane(false, 'tab=selection')
+      break
+    case 'btnExpand':
+      dispatchCommand({ tab: 'selection', action: 'selection-ai', mode: 'expand' })
       openOrShowTaskPane(false, 'tab=selection')
       break
     case 'btnProofread':
@@ -140,6 +170,10 @@ function GetImage(control?: RibbonControl): string {
       return 'icons/title-polish.svg'
     case 'btnPolish':
       return 'icons/polish.svg'
+    case 'btnRewrite':
+      return 'icons/rewrite.svg'
+    case 'btnExpand':
+      return 'icons/expand.svg'
     case 'btnProofread':
       return 'icons/proofread.svg'
     case 'btnVerify':
@@ -158,8 +192,10 @@ function GetImage(control?: RibbonControl): string {
 }
 
 // Expose global Ribbon callbacks required by WPS ribbon.xml
-const win = window as unknown as Record<string, unknown>
-win.OnAddinLoad = OnAddinLoad
-win.OnAction = OnAction
-win.GetEnabled = GetEnabled
-win.GetImage = GetImage
+if (typeof window !== 'undefined') {
+  const win = window as unknown as Record<string, unknown>
+  win.OnAddinLoad = OnAddinLoad
+  win.OnAction = OnAction
+  win.GetEnabled = GetEnabled
+  win.GetImage = GetImage
+}

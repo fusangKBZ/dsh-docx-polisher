@@ -10,6 +10,10 @@ import {
   saveWpsSettings,
   type WpsAddinSettings,
 } from '../settings-store.ts'
+import {
+  checkGithubLatestRelease,
+  type UpdateCheckResult,
+} from '../updater.ts'
 import { getWpsBridge, setCurrentTaskPaneWidth } from '../wps-bridge.ts'
 import {
   RIBBON_CMD_STORAGE_KEY,
@@ -44,6 +48,7 @@ export function App() {
     }
   })
   const [toast, setToast] = useState<{ kind: 'info' | 'success' | 'error'; text: string } | null>(null)
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null)
   const [widePane, setWidePane] = useState(false)
   const [typoTrigger, setTypoTrigger] = useState<{ seq: number } | null>(null)
   const [titlePolishTrigger, setTitlePolishTrigger] = useState<{ seq: number } | null>(null)
@@ -76,11 +81,41 @@ export function App() {
     void reloadTemplates()
   }, [reloadTemplates])
 
+  useEffect(() => {
+    if (!settings.autoCheckUpdates) return
+    let cancelled = false
+    void checkGithubLatestRelease({
+      repo: settings.githubRepo,
+      force: false,
+    })
+      .then(res => {
+        if (!cancelled) setUpdateInfo(res)
+      })
+      .catch(() => {
+        // Silent background check: ignore offline/private errors without disturbing editing
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [settings.autoCheckUpdates, settings.githubRepo])
+
   const refreshDocInfo = useCallback(() => {
     try {
-      setDocInfo(bridge.getDocumentInfo())
+      const next = bridge.getDocumentInfo()
+      setDocInfo(prev =>
+        prev.name === next.name &&
+        prev.fullName === next.fullName &&
+        prev.paragraphCount === next.paragraphCount &&
+        prev.isMock === next.isMock
+          ? prev
+          : next,
+      )
     } catch {
-      setDocInfo({ name: '未检测到活动文档', fullName: '', paragraphCount: 0, isMock: !bridge.isRealWps })
+      setDocInfo(prev =>
+        prev.name === '未检测到活动文档' && prev.paragraphCount === 0
+          ? prev
+          : { name: '未检测到活动文档', fullName: '', paragraphCount: 0, isMock: !bridge.isRealWps },
+      )
     }
   }, [bridge])
 
@@ -122,19 +157,25 @@ export function App() {
       }
     }
     window.addEventListener('storage', onStorage)
-    // Fallback poll for WPS builds where PluginStorage does not emit DOM storage events
+    // Fallback poll for WPS builds where PluginStorage does not emit DOM storage events,
+    // and lightweight active-document sync when the user switches WPS document tabs
+    let tick = 0
     const poll = window.setInterval(() => {
       try {
         consumeRibbonCommand(window.wps?.PluginStorage?.getItem(RIBBON_CMD_STORAGE_KEY) ?? null)
       } catch {
         // ignore
       }
+      tick++
+      if (bridge.isRealWps && tick % 3 === 0) {
+        refreshDocInfo()
+      }
     }, 600)
     return () => {
       window.removeEventListener('storage', onStorage)
       window.clearInterval(poll)
     }
-  }, [consumeRibbonCommand])
+  }, [bridge.isRealWps, consumeRibbonCommand, refreshDocInfo])
 
   const activeTemplate = useMemo(
     () => templates.find(t => t.id === activeTemplateId) ?? templates[0] ?? GBT9704_TEMPLATE,
@@ -155,6 +196,16 @@ export function App() {
             <span className={`wps-badge ${docInfo.isMock ? 'mock' : 'live'}`}>
               {docInfo.isMock ? '预览' : '已连接'}
             </span>
+            {updateInfo?.hasUpdate && (
+              <button
+                type="button"
+                className="wps-badge update"
+                title={`发现新版本 v${updateInfo.latestVersion}，点击前往在线更新`}
+                onClick={() => setTab('settings')}
+              >
+                新版本 v{updateInfo.latestVersion}
+              </button>
+            )}
           </div>
           <div className="wps-row">
             <button
@@ -239,6 +290,7 @@ export function App() {
             triggerMode={selectionTrigger}
             onNotify={notify}
             onNeedSettings={() => setTab('settings')}
+            onRefreshDocInfo={refreshDocInfo}
           />
         )}
         {tab === 'review' && (
@@ -280,6 +332,8 @@ export function App() {
         {tab === 'settings' && (
           <SettingsTab
             settings={settings}
+            updateInfo={updateInfo}
+            onUpdateInfoChange={setUpdateInfo}
             onChange={handleSettingsChange}
             onReloadTemplates={reloadTemplates}
             onNotify={notify}
